@@ -78,7 +78,8 @@ class ClipSpec:
 CLIP_SPECS: tuple[ClipSpec, ...] = (
     ClipSpec("walk", "walking_new", 8, True, True, None, "match_walk_height", "bottom", "centroid"),
     ClipSpec("idle_sit", "sitting_and_idle_new", 5, True, False, None, "base", "bottom", "head_centroid"),
-    ClipSpec("groom", "grooming_new", 6, True, False, None, "match_idle_height", "bottom", "centroid"),
+    # Skip raw_frames[0] (glitched opposite-paw pose); cycle right-paw ready -> lick -> lick -> cheek -> eye -> cheek
+    ClipSpec("groom", "grooming_new", 6, True, False, (5, 1, 2, 3, 4, 3), "match_idle_height", "bottom", "centroid"),
     ClipSpec("sleep", "sleeping_new", 3, True, False, None, "base", "bottom", "centroid"),
     ClipSpec("playful_roll", "playful_new", 6, True, False, None, "base", "torso_bottom", "centroid"),
     ClipSpec("jump", "jumping_new", 14, False, True, None, "base", "bottom", "centroid"),

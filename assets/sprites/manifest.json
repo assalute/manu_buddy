@@ -48,9 +48,9 @@
       "fps": 6,
       "loop": true,
       "directional": false,
-      "canvas_width": 134,
+      "canvas_width": 132,
       "canvas_height": 134,
-      "anchor_x": 65,
+      "anchor_x": 63,
       "anchor_y": 134
     },
     "sleep": {
