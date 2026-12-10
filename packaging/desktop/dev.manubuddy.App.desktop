@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Manu Desktop Buddy
+GenericName=Desktop Pet
+Comment=Lightweight living desktop pet featuring Manu the cat
+Exec=manu-buddy
+Icon=manu-buddy
+Terminal=false
+StartupNotify=false
+Categories=Utility;Amusement;
+Keywords=cat;pet;buddy;desktop;manu;wayland;

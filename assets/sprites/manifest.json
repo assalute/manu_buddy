@@ -1,0 +1,282 @@
+{
+  "version": 1,
+  "base_height_px": 128,
+  "clips": {
+    "walk": {
+      "frames": [
+        "walk/frame_01.png",
+        "walk/frame_02.png",
+        "walk/frame_03.png",
+        "walk/frame_04.png",
+        "walk/frame_05.png",
+        "walk/frame_06.png"
+      ],
+      "fps": 8,
+      "loop": true,
+      "directional": true,
+      "canvas_width": 158,
+      "canvas_height": 108,
+      "anchor_x": 83,
+      "anchor_y": 108
+    },
+    "idle_sit": {
+      "frames": [
+        "idle_sit/frame_01.png",
+        "idle_sit/frame_02.png",
+        "idle_sit/frame_03.png",
+        "idle_sit/frame_04.png",
+        "idle_sit/frame_05.png",
+        "idle_sit/frame_06.png"
+      ],
+      "fps": 5,
+      "loop": true,
+      "directional": false,
+      "canvas_width": 136,
+      "canvas_height": 134,
+      "anchor_x": 59,
+      "anchor_y": 134
+    },
+    "groom": {
+      "frames": [
+        "groom/frame_01.png",
+        "groom/frame_02.png",
+        "groom/frame_03.png",
+        "groom/frame_04.png",
+        "groom/frame_05.png",
+        "groom/frame_06.png"
+      ],
+      "fps": 6,
+      "loop": true,
+      "directional": false,
+      "canvas_width": 134,
+      "canvas_height": 134,
+      "anchor_x": 65,
+      "anchor_y": 134
+    },
+    "sleep": {
+      "frames": [
+        "sleep/frame_01.png",
+        "sleep/frame_02.png",
+        "sleep/frame_03.png",
+        "sleep/frame_04.png",
+        "sleep/frame_05.png",
+        "sleep/frame_06.png"
+      ],
+      "fps": 3,
+      "loop": true,
+      "directional": false,
+      "canvas_width": 150,
+      "canvas_height": 100,
+      "anchor_x": 78,
+      "anchor_y": 100
+    },
+    "playful_roll": {
+      "frames": [
+        "playful_roll/frame_01.png",
+        "playful_roll/frame_02.png",
+        "playful_roll/frame_03.png",
+        "playful_roll/frame_04.png",
+        "playful_roll/frame_05.png",
+        "playful_roll/frame_06.png"
+      ],
+      "fps": 6,
+      "loop": true,
+      "directional": false,
+      "canvas_width": 168,
+      "canvas_height": 90,
+      "anchor_x": 84,
+      "anchor_y": 90
+    },
+    "jump": {
+      "frames": [
+        "jump/frame_01.png",
+        "jump/frame_02.png",
+        "jump/frame_03.png",
+        "jump/frame_04.png",
+        "jump/frame_05.png",
+        "jump/frame_06.png",
+        "jump/frame_07.png",
+        "jump/frame_08.png",
+        "jump/frame_09.png",
+        "jump/frame_10.png",
+        "jump/frame_11.png",
+        "jump/frame_12.png"
+      ],
+      "fps": 14,
+      "loop": false,
+      "directional": true,
+      "canvas_width": 170,
+      "canvas_height": 168,
+      "anchor_x": 94,
+      "anchor_y": 168
+    },
+    "meow": {
+      "frames": [
+        "meow/frame_01.png",
+        "meow/frame_02.png",
+        "meow/frame_03.png",
+        "meow/frame_04.png",
+        "meow/frame_05.png",
+        "meow/frame_06.png"
+      ],
+      "fps": 7,
+      "loop": false,
+      "directional": false,
+      "canvas_width": 138,
+      "canvas_height": 136,
+      "anchor_x": 60,
+      "anchor_y": 136
+    },
+    "react_happy": {
+      "frames": [
+        "react_happy/frame_01.png",
+        "react_happy/frame_02.png",
+        "react_happy/frame_03.png",
+        "react_happy/frame_04.png",
+        "react_happy/frame_05.png",
+        "react_happy/frame_06.png"
+      ],
+      "fps": 7,
+      "loop": true,
+      "directional": false,
+      "canvas_width": 136,
+      "canvas_height": 134,
+      "anchor_x": 61,
+      "anchor_y": 134
+    },
+    "react_irritated": {
+      "frames": [
+        "react_irritated/frame_01.png",
+        "react_irritated/frame_02.png",
+        "react_irritated/frame_03.png",
+        "react_irritated/frame_04.png",
+        "react_irritated/frame_05.png",
+        "react_irritated/frame_06.png"
+      ],
+      "fps": 7,
+      "loop": true,
+      "directional": false,
+      "canvas_width": 144,
+      "canvas_height": 128,
+      "anchor_x": 58,
+      "anchor_y": 128
+    },
+    "dragged": {
+      "frames": [
+        "dragged/frame_01.png",
+        "dragged/frame_02.png",
+        "dragged/frame_03.png",
+        "dragged/frame_04.png",
+        "dragged/frame_05.png",
+        "dragged/frame_06.png",
+        "dragged/frame_07.png",
+        "dragged/frame_08.png",
+        "dragged/frame_09.png",
+        "dragged/frame_10.png",
+        "dragged/frame_11.png",
+        "dragged/frame_12.png"
+      ],
+      "fps": 7,
+      "loop": true,
+      "directional": false,
+      "canvas_width": 132,
+      "canvas_height": 208,
+      "anchor_x": 66,
+      "anchor_y": 46
+    },
+    "fall": {
+      "frames": [
+        "fall/frame_01.png",
+        "fall/frame_02.png",
+        "fall/frame_03.png",
+        "fall/frame_04.png"
+      ],
+      "fps": 10,
+      "loop": true,
+      "directional": true,
+      "canvas_width": 150,
+      "canvas_height": 148,
+      "anchor_x": 76,
+      "anchor_y": 148
+    },
+    "land": {
+      "frames": [
+        "land/frame_01.png",
+        "land/frame_02.png",
+        "land/frame_03.png",
+        "land/frame_04.png",
+        "land/frame_05.png",
+        "land/frame_06.png",
+        "land/frame_07.png",
+        "land/frame_08.png"
+      ],
+      "fps": 16,
+      "loop": false,
+      "directional": true,
+      "canvas_width": 164,
+      "canvas_height": 136,
+      "anchor_x": 89,
+      "anchor_y": 136
+    },
+    "transition_stand_to_sit": {
+      "frames": [
+        "transition_stand_to_sit/frame_01.png",
+        "transition_stand_to_sit/frame_02.png",
+        "transition_stand_to_sit/frame_03.png",
+        "transition_stand_to_sit/frame_04.png",
+        "transition_stand_to_sit/frame_05.png",
+        "transition_stand_to_sit/frame_06.png"
+      ],
+      "fps": 14,
+      "loop": false,
+      "directional": true,
+      "canvas_width": 168,
+      "canvas_height": 130,
+      "anchor_x": 93,
+      "anchor_y": 130
+    },
+    "transition_sit_to_sleep": {
+      "frames": [
+        "transition_sit_to_sleep/frame_01.png",
+        "transition_sit_to_sleep/frame_02.png",
+        "transition_sit_to_sleep/frame_03.png",
+        "transition_sit_to_sleep/frame_04.png",
+        "transition_sit_to_sleep/frame_05.png",
+        "transition_sit_to_sleep/frame_06.png"
+      ],
+      "fps": 14,
+      "loop": false,
+      "directional": false,
+      "canvas_width": 192,
+      "canvas_height": 132,
+      "anchor_x": 95,
+      "anchor_y": 132
+    },
+    "transition_sit_to_roll": {
+      "frames": [
+        "transition_sit_to_roll/frame_01.png",
+        "transition_sit_to_roll/frame_02.png",
+        "transition_sit_to_roll/frame_03.png",
+        "transition_sit_to_roll/frame_04.png",
+        "transition_sit_to_roll/frame_05.png",
+        "transition_sit_to_roll/frame_06.png"
+      ],
+      "fps": 14,
+      "loop": false,
+      "directional": false,
+      "canvas_width": 170,
+      "canvas_height": 144,
+      "anchor_x": 80,
+      "anchor_y": 144
+    }
+  },
+  "fallbacks": {
+    "jump": "walk",
+    "meow": "idle_sit",
+    "react_happy": "playful_roll",
+    "react_irritated": "idle_sit",
+    "dragged": "playful_roll",
+    "fall": "walk",
+    "land": "idle_sit"
+  }
+}

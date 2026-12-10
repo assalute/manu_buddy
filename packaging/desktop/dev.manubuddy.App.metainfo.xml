@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.manubuddy.App</id>
+  <name>Manu Desktop Buddy</name>
+  <summary>Lightweight living desktop pet featuring Manu the cat</summary>
+  <metadata_license>FSFAP</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="dev.manubuddy">
+    <name>assalute</name>
+  </developer>
+  <url type="homepage">https://github.com/assalute/manu_buddy</url>
+  <description>
+    <p>
+      Manu Desktop Buddy brings Manu the cat to your Linux Wayland desktop.
+      Manu roams along the bottom of your screen, leaps onto active windows to
+      perch and explore, naps, grooms, rolls playfully, and reacts when petted
+      or picked up.
+    </p>
+    <p>
+      Designed to stay lightweight and unobtrusive, Manu accompanies fullscreen
+      web browsers while automatically hiding with zero CPU overhead whenever
+      you launch a game via GameMode, Steam, Proton, Wine, Lutris, or Heroic.
+    </p>
+  </description>
+  <launchable type="desktop-id">dev.manubuddy.App.desktop</launchable>
+  <provides>
+    <binary>manu-buddy</binary>
+  </provides>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.1.0" date="2026-12-10">
+      <description>
+        <p>Initial Fedora Linux KDE Plasma 6 Wayland release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

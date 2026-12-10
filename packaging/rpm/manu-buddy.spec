@@ -1,0 +1,87 @@
+%global pkg_name manu-buddy
+%global py_name manu_buddy
+
+Name:           %{pkg_name}
+Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
+Release:        1%{?dist}
+Summary:        Lightweight living desktop pet featuring Manu the cat
+
+License:        MIT
+URL:            https://github.com/assalute/manu_buddy
+Source0:        %{name}-%{version}.tar.gz
+
+BuildArch:      noarch
+
+BuildRequires:  python3-devel
+BuildRequires:  python3-pip
+BuildRequires:  python3-setuptools
+BuildRequires:  python3-wheel
+BuildRequires:  desktop-file-utils
+BuildRequires:  appstream
+
+Requires:       python3 >= 3.11
+Requires:       gtk4
+Requires:       gtk4-layer-shell
+Requires:       python3-gobject
+Requires:       python3-cairo
+Requires:       python3-psutil
+Requires:       hicolor-icon-theme
+Recommends:     gamemode
+
+%description
+Manu Desktop Buddy is a lightweight living desktop pet for Linux Wayland
+(KDE Plasma 6 / KWin) featuring Manu the cat. Manu roams along the bottom of
+the screen, leaps up to perch on active windows, naps, grooms, rolls playfully,
+and reacts to petting and drag-and-drop while automatically hiding with zero
+CPU overhead whenever a game launches (without blocking fullscreen browsers).
+
+%prep
+%autosetup -n %{name}-%{version}
+
+%build
+%{python3} -m pip wheel --no-deps --no-build-isolation --wheel-dir=build/wheels .
+
+%install
+%{python3} -m pip install \
+    --no-deps \
+    --no-index \
+    --find-links=build/wheels \
+    --root=%{buildroot} \
+    --prefix=%{_prefix} \
+    --no-compile \
+    %{pkg_name}
+
+install -d %{buildroot}%{_datadir}/%{pkg_name}
+cp -a assets/sprites %{buildroot}%{_datadir}/%{pkg_name}/sprites
+
+install -Dpm 0644 packaging/desktop/dev.manubuddy.App.desktop \
+    %{buildroot}%{_datadir}/applications/dev.manubuddy.App.desktop
+install -Dpm 0644 packaging/desktop/dev.manubuddy.App.metainfo.xml \
+    %{buildroot}%{_datadir}/metainfo/dev.manubuddy.App.metainfo.xml
+
+for sz in 64 128 256; do
+    install -Dpm 0644 packaging/icons/manu-buddy-${sz}.png \
+        %{buildroot}%{_datadir}/icons/hicolor/${sz}x${sz}/apps/manu-buddy.png
+done
+
+%check
+desktop-file-validate %{buildroot}%{_datadir}/applications/dev.manubuddy.App.desktop
+appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.manubuddy.App.metainfo.xml
+test -f %{buildroot}%{python3_sitelib}/%{py_name}/platform/linux/kwin_bridge.js
+test -f %{buildroot}%{_datadir}/%{pkg_name}/sprites/manifest.json
+PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import manu_buddy.core.state_machine, manu_buddy.app"
+
+%files
+%license LICENSE
+%doc README.md
+%{_bindir}/manu-buddy
+%{python3_sitelib}/%{py_name}/
+%{python3_sitelib}/%{py_name}-%{version}.dist-info/
+%{_datadir}/%{pkg_name}/
+%{_datadir}/applications/dev.manubuddy.App.desktop
+%{_datadir}/metainfo/dev.manubuddy.App.metainfo.xml
+%{_datadir}/icons/hicolor/*/apps/manu-buddy.png
+
+%changelog
+* Thu Dec 10 2026 assalute <assalute@users.noreply.github.com> - 0.1.0-1
+- Initial Fedora 44 noarch RPM package for Manu Desktop Buddy
