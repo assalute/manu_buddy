@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import logging
 import os
 from pathlib import Path
+import sys
 import tomllib
 from typing import Any
 
@@ -50,7 +51,16 @@ class AppConfig:
 
 
 def default_config_path() -> Path:
-    """Return the user config file path (~/.config/manu-buddy/config.toml)."""
+    """Return the user config file path (XDG on Linux/macOS, portable or %APPDATA% on Windows)."""
+    if sys.platform == "win32":
+        if getattr(sys, "frozen", False):
+            portable = Path(sys.executable).resolve().parent / "config.toml"
+            if portable.is_file():
+                return portable
+        appdata = os.environ.get("APPDATA")
+        base = Path(appdata).expanduser() if appdata else Path.home() / "AppData" / "Roaming"
+        return base / "manu-buddy" / "config.toml"
+
     xdg_config = os.environ.get("XDG_CONFIG_HOME")
     base = Path(xdg_config).expanduser() if xdg_config else Path.home() / ".config"
     return base / "manu-buddy" / "config.toml"

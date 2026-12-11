@@ -396,13 +396,14 @@ class TestManuBuddyAppIntegration(unittest.TestCase):
         self.assertEqual(found, [], f"Forbidden GTK/GLib imports found in app.py: {found}")
 
     def test_platform_create_runner_and_stubs(self) -> None:
-        """create_runner returns single-instance LinuxAppRunner on Linux and stubs on Win/macOS."""
-        runner = create_runner(platform_name="linux")
-        self.assertEqual(runner.application_id, "dev.manubuddy.App")
-        self.assertFalse(runner.allow_multiple)
+        """create_runner returns Linux/Windows runners and keeps macOS as a stub."""
+        linux_runner = create_runner(platform_name="linux")
+        self.assertEqual(linux_runner.application_id, "dev.manubuddy.App")
+        self.assertFalse(linux_runner.allow_multiple)
 
-        with self.assertRaises(NotImplementedError):
-            create_runner(platform_name="windows")
+        win_runner = create_runner(platform_name="windows")
+        self.assertEqual(type(win_runner).__name__, "WindowsAppRunner")
+
         with self.assertRaises(NotImplementedError):
             create_runner(platform_name="macos")
 

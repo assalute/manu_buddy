@@ -8,6 +8,7 @@ import logging
 import math
 import os
 from pathlib import Path
+import sys
 import time
 from typing import Any, Callable
 
@@ -48,6 +49,17 @@ def find_manifest_path(explicit: str | Path | None = None) -> Path | None:
         base = Path(env_data_dir).expanduser()
         candidates.append(base / "sprites" / "manifest.json")
         candidates.append(base / "manifest.json")
+
+    # PyInstaller frozen bundle (_MEIPASS or portable exe directory)
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        mp = Path(meipass)
+        candidates.append(mp / "assets" / "sprites" / "manifest.json")
+        candidates.append(mp / "sprites" / "manifest.json")
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir / "assets" / "sprites" / "manifest.json")
+        candidates.append(exe_dir / "sprites" / "manifest.json")
 
     # Repo layout: <repo>/src/manu_buddy/app.py -> parents[2] == <repo>
     resolved_file = Path(__file__).resolve()

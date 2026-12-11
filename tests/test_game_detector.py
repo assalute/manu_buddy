@@ -460,8 +460,8 @@ class TestLinuxGameDetector(unittest.TestCase):
         self.assertEqual(late_events, [])
 
     def test_platform_factory_stubs_for_windows_and_macos(self) -> None:
-        with self.assertRaises(NotImplementedError):
-            create_platform_backends(platform_name="windows")
+        win_backends = create_platform_backends(platform_name="windows")
+        self.assertEqual(type(win_backends.game_detector).__name__, "WindowsGameDetector")
         with self.assertRaises(NotImplementedError):
             create_platform_backends(platform_name="macos")
 

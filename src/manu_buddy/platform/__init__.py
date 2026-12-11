@@ -71,10 +71,13 @@ def create_platform_backends(
         )
 
     if target == "windows":
-        raise NotImplementedError(
-            "Windows platform backend is not yet implemented "
-            "(planned: Win32 layered click-through overlay, SetWinEventHook window tracker, "
-            "and DXGI/process game detection)."
+        from manu_buddy.platform.windows import create_windows_backends
+
+        return create_windows_backends(
+            application=application,
+            config=config,
+            icon_path=icon_path,
+            snooze_presets=snooze_presets,
         )
 
     if target == "macos":
@@ -103,7 +106,12 @@ def create_overlay(
             snooze_presets=snooze_presets,
         )
     if target == "windows":
-        raise NotImplementedError("Windows overlay backend is not yet implemented.")
+        from manu_buddy.platform.windows import create_windows_overlay
+
+        return create_windows_overlay(
+            application=application,
+            snooze_presets=snooze_presets,
+        )
     if target == "macos":
         raise NotImplementedError("macOS overlay backend is not yet implemented.")
     raise NotImplementedError(f"Unsupported platform: {target!r}")
@@ -117,7 +125,9 @@ def create_window_tracker(*, platform_name: str | None = None) -> WindowTracker:
 
         return create_linux_window_tracker()
     if target == "windows":
-        raise NotImplementedError("Windows window tracker is not yet implemented.")
+        from manu_buddy.platform.windows import create_windows_window_tracker
+
+        return create_windows_window_tracker()
     if target == "macos":
         raise NotImplementedError("macOS window tracker is not yet implemented.")
     raise NotImplementedError(f"Unsupported platform: {target!r}")
@@ -135,7 +145,9 @@ def create_game_detector(
 
         return create_linux_game_detector(config=config)
     if target == "windows":
-        raise NotImplementedError("Windows game detector is not yet implemented.")
+        from manu_buddy.platform.windows import create_windows_game_detector
+
+        return create_windows_game_detector(config=config)
     if target == "macos":
         raise NotImplementedError("macOS game detector is not yet implemented.")
     raise NotImplementedError(f"Unsupported platform: {target!r}")
@@ -165,7 +177,16 @@ def create_tray(
             on_quit=on_quit,
         )
     if target == "windows":
-        raise NotImplementedError("Windows tray backend is not yet implemented.")
+        from manu_buddy.platform.windows import create_windows_tray
+
+        return create_windows_tray(
+            icon_path=icon_path,
+            snooze_presets=snooze_presets,
+            on_wake=on_wake,
+            on_snooze=on_snooze,
+            on_snooze_custom=on_snooze_custom,
+            on_quit=on_quit,
+        )
     if target == "macos":
         raise NotImplementedError("macOS tray backend is not yet implemented.")
     raise NotImplementedError(f"Unsupported platform: {target!r}")
@@ -187,7 +208,12 @@ def create_runner(
             allow_multiple=allow_multiple,
         )
     if target == "windows":
-        raise NotImplementedError("Windows application runner is not yet implemented.")
+        from manu_buddy.platform.windows import create_windows_runner
+
+        return create_windows_runner(
+            application_id=application_id,
+            allow_multiple=allow_multiple,
+        )
     if target == "macos":
         raise NotImplementedError("macOS application runner is not yet implemented.")
     raise NotImplementedError(f"Unsupported platform: {target!r}")

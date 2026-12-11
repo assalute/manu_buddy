@@ -93,6 +93,16 @@ def render_autostart_desktop_entry(
     )
 
 
+def _windows_autostart_command(config_path: str | Path | None = None) -> str:
+    if getattr(sys, "frozen", False):
+        parts = [f'"{Path(sys.executable).resolve()}"']
+    else:
+        parts = [f'"{sys.executable}"', "-m", "manu_buddy"]
+    if config_path is not None:
+        parts.extend(["--config", f'"{Path(config_path).expanduser().resolve()}"'])
+    return " ".join(parts)
+
+
 def install_autostart(
     autostart_path: str | Path | None = None,
     *,
@@ -101,7 +111,16 @@ def install_autostart(
     icon_path: Path | None = None,
     config_path: str | Path | None = None,
 ) -> Path:
-    """Create the XDG autostart desktop entry and return its path."""
+    """Install login autostart (XDG desktop file on Linux, HKCU Run key on Windows)."""
+    if sys.platform == "win32" and autostart_path is None:
+        import winreg
+
+        cmd = _windows_autostart_command(config_path=config_path)
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+            winreg.SetValueEx(key, "ManuDesktopBuddy", 0, winreg.REG_SZ, cmd)
+        return Path(f"HKCU\\{key_path}\\ManuDesktopBuddy")
+
     target = (
         Path(autostart_path).expanduser()
         if autostart_path is not None
@@ -119,7 +138,19 @@ def install_autostart(
 
 
 def uninstall_autostart(autostart_path: str | Path | None = None) -> tuple[Path, bool]:
-    """Remove the XDG autostart desktop entry if present. Returns ``(path, removed)``."""
+    """Remove login autostart entry if present. Returns ``(path, removed)``."""
+    if sys.platform == "win32" and autostart_path is None:
+        import winreg
+
+        key_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+        reg_display = Path(f"HKCU\\{key_path}\\ManuDesktopBuddy")
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key_path, 0, winreg.KEY_SET_VALUE) as key:
+                winreg.DeleteValue(key, "ManuDesktopBuddy")
+            return reg_display, True
+        except FileNotFoundError:
+            return reg_display, False
+
     target = (
         Path(autostart_path).expanduser()
         if autostart_path is not None
@@ -155,8 +186,10 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--no-kwin",
+        "--no-window-tracker",
+        dest="no_kwin",
         action="store_true",
-        help="Disable the KWin active-window bridge (bottom-of-screen roaming only).",
+        help="Disable active-window tracking (bottom-of-screen roaming only).",
     )
     parser.add_argument(
         "--debug",
@@ -222,9 +255,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     if did_setup_action:
         return 0
 
+    log_level = logging.DEBUG if args.debug else logging.INFO
+    log_handlers: list[logging.Handler] | None = None
+    if sys.stderr is None:
+        if args.debug:
+            local_app = os.environ.get("LOCALAPPDATA")
+            log_dir = (Path(local_app) if local_app else Path.home()) / "manu-buddy"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_handlers = [logging.FileHandler(log_dir / "manu-buddy.log", encoding="utf-8")]
+        else:
+            log_handlers = [logging.NullHandler()]
+
     logging.basicConfig(
-        level=logging.DEBUG if args.debug else logging.INFO,
+        level=log_level,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=log_handlers,
     )
 
     app = ManuBuddyApp(
