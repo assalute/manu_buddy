@@ -8,14 +8,32 @@
   <img src="assets/previews/sleep.gif" alt="Manu sleeping" height="100" />
 </p>
 
-A lightweight, living desktop pet featuring **Manu** for **Linux Wayland (KDE Plasma 6 / KWin)**, architected with a pure-Python core for future Windows and macOS ports.
+A lightweight, living desktop pet featuring **Manu** for **Linux Wayland (KDE Plasma 6 / KWin)** and **Windows 11**, architected with a pure-Python core for cross-platform portability.
 
-- Transparent click-through GTK4 Layer Shell overlay (`Layer.OVERLAY`, works over F11 fullscreen web browsers)
-- Event-driven KWin 6 window tracking (Manu can jump onto active windows, ride gentle drags, and fall/land when windows move fast or close)
-- Smart game suppression (auto-hides during Steam/Proton/Wine/Lutris/Gamescope/GameMode games without ever hiding for fullscreen Firefox/Chrome/Brave)
+- Transparent click-through overlay (GTK4 Layer Shell `Layer.OVERLAY` on Linux Wayland; native Win32 `UpdateLayeredWindow` on Windows 11 — works over F11 fullscreen web browsers)
+- Event-driven active-window tracking (KWin 6 D-Bus bridge on Linux; `SetWinEventHook` + DWM bounds on Windows 11 — Manu jumps onto active windows, rides gentle drags, and falls/lands when windows move fast or close)
+- Smart game suppression (auto-hides during Steam/Proton/Wine/Lutris/Gamescope/GameMode & Windows D3D/Steam/Epic/Xbox/Riot games without ever hiding for fullscreen Firefox/Chrome/Edge/Brave)
 - Adaptive tick rate (`60 FPS` in motion, `4–15 FPS` stationary/sleeping, `0 FPS` while snoozing or hidden during games)
 
 ## Quick Start
+
+### Windows 11 (Portable `.zip`)
+
+1. Download [dist/manu-buddy-0.1.0-win64-portable.zip](dist/manu-buddy-0.1.0-win64-portable.zip) (click **Raw** / **Download raw file**).
+2. Extract the `manu-buddy` folder anywhere and double-click `manu-buddy.exe` (zero Python install required).
+3. Optional: run `manu-buddy.exe --install-autostart` to start with Windows, or place a `config.toml` next to `manu-buddy.exe` (`manu-buddy.exe --init-config --config config.toml`) for portable config.
+
+To rebuild the portable Windows `.zip` yourself from Linux (ephemeral rootless Podman + Wine) or Windows:
+
+```bash
+# On Linux (deletes container and image afterward)
+./packaging/windows/build_windows.sh --remove-image
+```
+
+```powershell
+# Or natively on Windows 11
+.\packaging\windows\build_windows.ps1
+```
 
 ### Install as a Native Fedora RPM Package (`dnf`)
 

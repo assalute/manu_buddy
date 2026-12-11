@@ -2,7 +2,8 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.egg-info/
-dist/
+dist/*
+!dist/manu-buddy-*-win64-portable.zip
 build/
 .venv/
 .pytest_cache/
