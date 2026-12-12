@@ -13,7 +13,14 @@ import time
 from typing import Any, Callable
 
 from manu_buddy.core.config import AppConfig, load_config
-from manu_buddy.core.models import PetState, Rect, RenderFrame, WindowSnapshot
+from manu_buddy.core.models import (
+    MonitorInfo,
+    PetState,
+    Rect,
+    RenderFrame,
+    ScreenGeometry,
+    WindowSnapshot,
+)
 from manu_buddy.core.state_machine import CoreEngine
 from manu_buddy.platform import AppRunner, PlatformBackends, create_backends, create_runner
 
@@ -109,6 +116,7 @@ class ManuBuddyApp:
         if scale_override is not None and scale_override > 0:
             loaded_cfg = replace(loaded_cfg, sprite_scale=float(scale_override))
         self._config: AppConfig = loaded_cfg
+        self._config_path: str | Path | None = config_path
 
         self._manifest_path: Path | None = find_manifest_path(manifest_path)
         self._enable_tray: bool = bool(enable_tray)
@@ -138,6 +146,8 @@ class ManuBuddyApp:
         self._last_tick_time: float = self._monotonic()
         self._last_tray_snoozing: bool | None = None
         self._last_tray_remaining_seconds: int | None = None
+        self._active_monitor_index: int = self._config.monitor_index
+        self._last_ui_controls_key: Any = None
 
     @property
     def config(self) -> AppConfig:
@@ -218,6 +228,16 @@ class ManuBuddyApp:
         else:
             logger.warning("assets/sprites/manifest.json not found; using CoreEngine default manifest metadata")
 
+        if self._config.monitor_index > 0 and hasattr(overlay, "set_monitor"):
+            try:
+                overlay.set_monitor(self._config.monitor_index)
+            except Exception:
+                logger.warning(
+                    "Failed to select configured monitor_index=%d; using default monitor",
+                    self._config.monitor_index,
+                    exc_info=True,
+                )
+
         if self._engine is None:
             geometry = overlay.get_screen_geometry()
             self._engine = CoreEngine(
@@ -246,6 +266,7 @@ class ManuBuddyApp:
             self._atexit_registered = True
 
         self._last_tick_time = self._monotonic()
+        self._sync_ui_controls(force=True)
         initial_frame = self._engine.get_render_frame()
         self._apply_frame(initial_frame)
 
@@ -315,6 +336,20 @@ class ManuBuddyApp:
     # Callback wiring
     # ------------------------------------------------------------------
 
+    def _wire_menu_callbacks(self, target: Any) -> None:
+        for attr, cb in (
+            ("set_on_nap_now", self._on_nap_now),
+            ("set_on_jump_to_window", self._on_jump_to_window),
+            ("set_on_jump_down", self._on_jump_down),
+            ("set_on_toggle_perching", self._on_toggle_perching),
+            ("set_on_set_scale", self._on_set_scale),
+            ("set_on_select_monitor", self._on_select_monitor),
+            ("set_on_reload_config", self._on_reload_config),
+        ):
+            setter = getattr(target, attr, None)
+            if callable(setter):
+                setter(cb)
+
     def _wire_callbacks(self) -> None:
         assert self._backends is not None
         overlay = self._backends.overlay
@@ -325,6 +360,10 @@ class ManuBuddyApp:
         overlay.set_on_snooze(self._on_snooze)
         overlay.set_on_wake(self._on_wake)
         overlay.set_on_quit(self._on_quit)
+        geom_setter = getattr(overlay, "set_on_geometry_changed", None)
+        if callable(geom_setter):
+            geom_setter(self._on_geometry_changed)
+        self._wire_menu_callbacks(overlay)
 
         tray = self._backends.tray
         if tray is not None:
@@ -338,6 +377,150 @@ class ManuBuddyApp:
                 custom_setter(custom_dialog)
             if hasattr(tray, "set_on_quit"):
                 tray.set_on_quit(self._on_quit)
+            self._wire_menu_callbacks(tray)
+
+    def _on_nap_now(self) -> None:
+        if self._engine is None:
+            return
+        if self._engine.nap_now():
+            self._last_tick_time = self._monotonic()
+            self._apply_frame(self._engine.get_render_frame())
+
+    def _on_jump_to_window(self) -> None:
+        if self._engine is None:
+            return
+        if self._engine.jump_to_window_now():
+            self._last_tick_time = self._monotonic()
+            self._apply_frame(self._engine.get_render_frame())
+
+    def _on_jump_down(self) -> None:
+        if self._engine is None:
+            return
+        if self._engine.jump_down_now():
+            self._last_tick_time = self._monotonic()
+            self._apply_frame(self._engine.get_render_frame())
+
+    def _on_toggle_perching(self, enabled: bool) -> None:
+        if self._engine is None:
+            return
+        self._engine.set_enable_perching(bool(enabled))
+        self._config = self._engine.config
+        self._last_tick_time = self._monotonic()
+        self._sync_ui_controls(force=True)
+        self._apply_frame(self._engine.get_render_frame())
+
+    def _on_set_scale(self, scale: float) -> None:
+        if self._engine is None:
+            return
+        self._engine.set_sprite_scale(float(scale))
+        self._config = self._engine.config
+        self._sync_ui_controls(force=True)
+        self._apply_frame(self._engine.get_render_frame())
+
+    def _on_geometry_changed(self, geometry: ScreenGeometry) -> None:
+        if self._engine is None or self._backends is None:
+            return
+        idx_getter = getattr(self._backends.overlay, "get_selected_monitor_index", None)
+        if callable(idx_getter):
+            try:
+                self._active_monitor_index = int(idx_getter())
+            except Exception:
+                pass
+        self._engine.update_screen_geometry(geometry)
+        self._last_tick_time = self._monotonic()
+        self._sync_ui_controls(force=True)
+        self._apply_frame(self._engine.get_render_frame())
+
+    def _on_select_monitor(self, index: int) -> None:
+        if self._backends is None or self._engine is None:
+            return
+        setter = getattr(self._backends.overlay, "set_monitor", None)
+        if not callable(setter):
+            return
+        try:
+            geom = setter(int(index))
+        except Exception:
+            logger.warning("Failed to switch to monitor %d", index, exc_info=True)
+            return
+        if isinstance(geom, ScreenGeometry):
+            self._on_geometry_changed(geom)
+
+    def _on_reload_config(self) -> None:
+        if self._engine is None or self._backends is None:
+            return
+        new_cfg = load_config(self._config_path)
+        self._config = new_cfg
+        self._engine.reload_config(new_cfg)
+
+        gd_updater = getattr(self._backends.game_detector, "update_config", None)
+        if callable(gd_updater):
+            try:
+                gd_updater(new_cfg)
+            except Exception:
+                logger.warning("Failed to reload game detector config", exc_info=True)
+
+        if (
+            new_cfg.monitor_index != self._active_monitor_index
+            and hasattr(self._backends.overlay, "set_monitor")
+        ):
+            self._on_select_monitor(new_cfg.monitor_index)
+            return
+
+        self._last_tick_time = self._monotonic()
+        self._sync_ui_controls(force=True)
+        self._apply_frame(self._engine.get_render_frame())
+
+    def _list_monitors(self) -> tuple[MonitorInfo, ...]:
+        if self._backends is None:
+            return ()
+        lister = getattr(self._backends.overlay, "list_monitors", None)
+        if not callable(lister):
+            return ()
+        try:
+            return tuple(lister())
+        except Exception:
+            return ()
+
+    def _sync_ui_controls(self, *, force: bool = False) -> None:
+        if self._backends is None or self._engine is None:
+            return
+        monitors = self._list_monitors()
+        idx_getter = getattr(self._backends.overlay, "get_selected_monitor_index", None)
+        if callable(idx_getter):
+            try:
+                self._active_monitor_index = int(idx_getter())
+            except Exception:
+                pass
+
+        state_payload = {
+            "is_perched": self._engine.is_perched,
+            "can_jump_to_window": self._engine.can_jump_to_window,
+            "enable_perching": self._engine.config.enable_perching,
+            "sprite_scale": round(self._engine.config.sprite_scale, 2),
+            "monitors": monitors,
+            "active_monitor_index": self._active_monitor_index,
+        }
+        key = (
+            state_payload["is_perched"],
+            state_payload["can_jump_to_window"],
+            state_payload["enable_perching"],
+            state_payload["sprite_scale"],
+            tuple((m.index, m.name, int(m.screen.width), int(m.screen.height)) for m in monitors),
+            state_payload["active_monitor_index"],
+        )
+        if not force and key == self._last_ui_controls_key:
+            return
+        self._last_ui_controls_key = key
+
+        for target in (self._backends.overlay, self._backends.tray):
+            if target is None:
+                continue
+            updater = getattr(target, "set_controls_state", None)
+            if callable(updater):
+                try:
+                    updater(**state_payload)
+                except Exception:
+                    logger.debug("Failed to sync menu controls state", exc_info=True)
 
     def _on_click(self, x: float, y: float) -> None:
         if self._engine is None:
@@ -470,6 +653,7 @@ class ManuBuddyApp:
             is_snoozing,
             remaining_seconds=self._engine.snooze_remaining_seconds if is_snoozing else 0.0,
         )
+        self._sync_ui_controls()
 
         if frame.target_fps <= 0:
             self._stop_tick_timer()

@@ -37,6 +37,7 @@ from gi.repository import Gdk, Gio, GLib, Gtk, Gtk4LayerShell  # noqa: E402
 
 from manu_buddy.core.models import (  # noqa: E402
     Facing,
+    MonitorInfo,
     Particle,
     ParticleKind,
     Rect,
@@ -98,6 +99,14 @@ class Gtk4LayerOverlay:
         self._last_input_region_key: tuple[bool, int, int, int, int] | None = None
         self._work_area_override: Rect | None = None
 
+        # Multi-monitor & live display/DPI tracking
+        self._selected_monitor_index: int = 0
+        self._monitors_list_model: Any | None = None
+        self._monitors_changed_id: int = 0
+        self._bound_monitor: Gdk.Monitor | None = None
+        self._monitor_geom_signal_id: int = 0
+        self._monitor_scale_signal_id: int = 0
+
         # Dirty-rect tracking for clipped Cairo clears.
         self._last_drawn_rect: tuple[int, int, int, int] | None = None
         self._last_surface_size: tuple[int, int] | None = None
@@ -111,7 +120,7 @@ class Gtk4LayerOverlay:
         self._is_dragging: bool = False
         self._drag_samples: deque[tuple[float, float, float]] = deque(maxlen=6)
 
-        # Callbacks matching OverlayBackend protocol.
+        # Callbacks matching OverlayBackend protocol + v0.2 runtime controls.
         self._on_click: Callable[[float, float], None] | None = None
         self._on_drag_start: Callable[[float, float], None] | None = None
         self._on_drag_move: Callable[[float, float], None] | None = None
@@ -119,6 +128,23 @@ class Gtk4LayerOverlay:
         self._on_snooze: Callable[[int], None] | None = None
         self._on_wake: Callable[[], None] | None = None
         self._on_quit: Callable[[], None] | None = None
+        self._on_geometry_changed: Callable[[ScreenGeometry], None] | None = None
+        self._on_nap_now: Callable[[], None] | None = None
+        self._on_jump_to_window: Callable[[], None] | None = None
+        self._on_jump_down: Callable[[], None] | None = None
+        self._on_toggle_perching: Callable[[bool], None] | None = None
+        self._on_set_scale: Callable[[float], None] | None = None
+        self._on_select_monitor: Callable[[int], None] | None = None
+        self._on_reload_config: Callable[[], None] | None = None
+
+        # Runtime menu control state (synced by ManuBuddyApp)
+        self._menu_is_perched: bool = False
+        self._menu_can_jump_to_window: bool = False
+        self._menu_enable_perching: bool = True
+        self._menu_sprite_scale: float = 1.0
+        self._menu_monitors: tuple[MonitorInfo, ...] = ()
+        self._menu_active_monitor_index: int = 0
+        self._menu_dirty: bool = True
 
     @property
     def window(self) -> Gtk.Window | None:
@@ -146,23 +172,175 @@ class Gtk4LayerOverlay:
             return None
         return Rect(x0, y0, x1 - x0, y1 - y0)
 
+    def _ensure_monitors_list_listener(self) -> Any | None:
+        display = Gdk.Display.get_default()
+        if display is None:
+            return None
+        monitors = display.get_monitors()
+        if monitors is None:
+            return None
+        if self._monitors_list_model is not monitors:
+            self._disconnect_monitors_list_listener()
+            self._monitors_list_model = monitors
+            try:
+                self._monitors_changed_id = monitors.connect(
+                    "items-changed", self._on_monitors_list_changed
+                )
+            except Exception:
+                self._monitors_changed_id = 0
+        return monitors
+
+    def _disconnect_monitors_list_listener(self) -> None:
+        if self._monitors_list_model is not None and self._monitors_changed_id:
+            try:
+                self._monitors_list_model.disconnect(self._monitors_changed_id)
+            except Exception:
+                pass
+        self._monitors_list_model = None
+        self._monitors_changed_id = 0
+
+    def _bind_monitor_signals(self, monitor: Gdk.Monitor | None) -> None:
+        if monitor is self._bound_monitor:
+            return
+        self._unbind_monitor_signals()
+        if monitor is None:
+            return
+        self._bound_monitor = monitor
+        try:
+            self._monitor_geom_signal_id = monitor.connect(
+                "notify::geometry", self._on_monitor_property_changed
+            )
+            self._monitor_scale_signal_id = monitor.connect(
+                "notify::scale-factor", self._on_monitor_property_changed
+            )
+        except Exception:
+            self._monitor_geom_signal_id = 0
+            self._monitor_scale_signal_id = 0
+
+    def _unbind_monitor_signals(self) -> None:
+        if self._bound_monitor is not None:
+            for sig_id in (self._monitor_geom_signal_id, self._monitor_scale_signal_id):
+                if sig_id:
+                    try:
+                        self._bound_monitor.disconnect(sig_id)
+                    except Exception:
+                        pass
+        self._bound_monitor = None
+        self._monitor_geom_signal_id = 0
+        self._monitor_scale_signal_id = 0
+
+    def _resolve_selected_gdk_monitor(self) -> tuple[Gdk.Monitor | None, int]:
+        monitors = self._ensure_monitors_list_listener()
+        if monitors is None:
+            return None, 0
+        count = monitors.get_n_items()
+        if count <= 0:
+            return None, 0
+        idx = max(0, min(count - 1, int(self._selected_monitor_index)))
+        self._selected_monitor_index = idx
+        mon = monitors.get_item(idx)
+        self._bind_monitor_signals(mon)
+        return mon, idx
+
+    def _on_monitor_property_changed(self, _monitor: Any, _pspec: Any) -> None:
+        self._force_full_clear = True
+        self._last_input_region_key = None
+        self._emit_geometry_changed()
+
+    def _on_monitors_list_changed(self, _model: Any, _pos: int, _removed: int, _added: int) -> None:
+        mon, _idx = self._resolve_selected_gdk_monitor()
+        self._work_area_override = None
+        self._force_full_clear = True
+        self._last_input_region_key = None
+        if self._window is not None and mon is not None and Gtk4LayerShell.is_supported():
+            try:
+                was_visible = self._window.get_visible()
+                if was_visible:
+                    self._window.set_visible(False)
+                Gtk4LayerShell.set_monitor(self._window, mon)
+                if was_visible:
+                    self._window.set_visible(True)
+            except Exception:
+                logger.debug("Failed to rebind monitor on items-changed", exc_info=True)
+        self._emit_geometry_changed()
+
+    def _emit_geometry_changed(self) -> None:
+        if self._on_geometry_changed is not None:
+            try:
+                self._on_geometry_changed(self.get_screen_geometry())
+            except Exception:
+                logger.exception("Error dispatching Linux geometry change")
+
+    def list_monitors(self) -> list[MonitorInfo]:
+        """Return all attached GDK monitors in index order."""
+        monitors = self._ensure_monitors_list_listener()
+        if monitors is None:
+            return []
+        result: list[MonitorInfo] = []
+        count = monitors.get_n_items()
+        for i in range(count):
+            mon = monitors.get_item(i)
+            if mon is None:
+                continue
+            geom = mon.get_geometry()
+            w = float(geom.width) if geom.width > 0 else 1920.0
+            h = float(geom.height) if geom.height > 0 else 1080.0
+            rect = Rect(float(geom.x), float(geom.y), w, h)
+            scale = float(max(1, mon.get_scale_factor()))
+            connector = (
+                (mon.get_connector() if hasattr(mon, "get_connector") else None)
+                or (mon.get_model() if hasattr(mon, "get_model") else None)
+                or f"Display {i + 1}"
+            )
+            label = f"Monitor {i + 1} ({connector} {int(w)}x{int(h)})"
+            result.append(
+                MonitorInfo(
+                    index=i,
+                    name=label,
+                    screen=rect,
+                    work_area=rect,
+                    scale_factor=scale,
+                    is_primary=(i == 0),
+                )
+            )
+        return result
+
+    def get_selected_monitor_index(self) -> int:
+        return self._selected_monitor_index
+
+    def set_monitor(self, index: int) -> ScreenGeometry:
+        """Bind Manu's Wayland layer surface to monitor ``index`` and return its geometry."""
+        self._selected_monitor_index = max(0, int(index))
+        mon, _resolved_idx = self._resolve_selected_gdk_monitor()
+        self._work_area_override = None
+        self._force_full_clear = True
+        self._last_input_region_key = None
+
+        if self._window is not None and mon is not None and Gtk4LayerShell.is_supported():
+            try:
+                was_visible = self._window.get_visible()
+                if was_visible:
+                    self._window.set_visible(False)
+                Gtk4LayerShell.set_monitor(self._window, mon)
+                if was_visible:
+                    self._window.set_visible(True)
+            except Exception:
+                logger.warning("Failed to move layer surface to monitor %d", index, exc_info=True)
+
+        return self.get_screen_geometry()
+
     def _get_monitor_geometry(self) -> tuple[Rect, float]:
         """Return ``(screen_rect, scale_factor)`` for Manu's active monitor."""
         screen_rect = Rect(0.0, 0.0, 1920.0, 1080.0)
         scale_factor = 1.0
 
-        display = Gdk.Display.get_default()
-        monitor: Gdk.Monitor | None = None
-
-        if self._window is not None:
-            surface = self._window.get_surface()
-            if surface is not None and display is not None:
-                monitor = display.get_monitor_at_surface(surface)
-
-        if monitor is None and display is not None:
-            monitors = display.get_monitors()
-            if monitors is not None and monitors.get_n_items() > 0:
-                monitor = monitors.get_item(0)
+        monitor, _idx = self._resolve_selected_gdk_monitor()
+        if monitor is None:
+            display = Gdk.Display.get_default()
+            if self._window is not None:
+                surface = self._window.get_surface()
+                if surface is not None and display is not None:
+                    monitor = display.get_monitor_at_surface(surface)
 
         if monitor is not None:
             geom = monitor.get_geometry()
@@ -233,6 +411,11 @@ class Gtk4LayerOverlay:
         }
         logger.info("Preloaded %d sprite clips from %s", len(self._clips), path)
 
+    def _surface_origin(self) -> tuple[float, float]:
+        """Return global top-left ``(x, y)`` origin of Manu's currently bound monitor."""
+        screen_rect, _ = self._get_monitor_geometry()
+        return screen_rect.x, screen_rect.y
+
     def render(self, frame: RenderFrame) -> None:
         """Update overlay visibility, click-through input region, and redraw if dirty."""
         self._ensure_window()
@@ -256,17 +439,21 @@ class Gtk4LayerOverlay:
         if not self._window.get_visible():
             self._window.set_visible(True)
 
+        ox, oy = self._surface_origin()
+        local_x = frame.x - ox
+        local_y = frame.y - oy
+
         if self._is_dragging:
             # Keep a full-surface input region for the duration of an active drag
             # so rapid pointer motion never churns Wayland input regions or outruns Manu.
-            drag_w = self._drawing_area.get_width() or max(1, int(math.ceil(frame.x + frame.width)))
-            drag_h = self._drawing_area.get_height() or max(1, int(math.ceil(frame.y + frame.height)))
+            drag_w = self._drawing_area.get_width() or max(1, int(math.ceil(local_x + frame.width)))
+            drag_h = self._drawing_area.get_height() or max(1, int(math.ceil(local_y + frame.height)))
             self._update_input_region(visible=True, x=0, y=0, width=drag_w, height=drag_h)
         else:
             self._update_input_region(
                 visible=True,
-                x=int(math.floor(frame.x)),
-                y=int(math.floor(frame.y)),
+                x=int(math.floor(local_x)),
+                y=int(math.floor(local_y)),
                 width=max(1, int(math.ceil(frame.width))),
                 height=max(1, int(math.ceil(frame.height))),
             )
@@ -302,8 +489,52 @@ class Gtk4LayerOverlay:
     def set_on_quit(self, cb: Callable[[], None]) -> None:
         self._on_quit = cb
 
+    def set_on_geometry_changed(self, cb: Callable[[ScreenGeometry], None]) -> None:
+        self._on_geometry_changed = cb
+
+    def set_on_nap_now(self, cb: Callable[[], None]) -> None:
+        self._on_nap_now = cb
+
+    def set_on_jump_to_window(self, cb: Callable[[], None]) -> None:
+        self._on_jump_to_window = cb
+
+    def set_on_jump_down(self, cb: Callable[[], None]) -> None:
+        self._on_jump_down = cb
+
+    def set_on_toggle_perching(self, cb: Callable[[bool], None]) -> None:
+        self._on_toggle_perching = cb
+
+    def set_on_set_scale(self, cb: Callable[[float], None]) -> None:
+        self._on_set_scale = cb
+
+    def set_on_select_monitor(self, cb: Callable[[int], None]) -> None:
+        self._on_select_monitor = cb
+
+    def set_on_reload_config(self, cb: Callable[[], None]) -> None:
+        self._on_reload_config = cb
+
+    def set_controls_state(
+        self,
+        *,
+        is_perched: bool,
+        can_jump_to_window: bool,
+        enable_perching: bool,
+        sprite_scale: float,
+        monitors: Sequence[MonitorInfo],
+        active_monitor_index: int,
+    ) -> None:
+        self._menu_is_perched = bool(is_perched)
+        self._menu_can_jump_to_window = bool(can_jump_to_window)
+        self._menu_enable_perching = bool(enable_perching)
+        self._menu_sprite_scale = float(sprite_scale)
+        self._menu_monitors = tuple(monitors)
+        self._menu_active_monitor_index = int(active_monitor_index)
+        self._menu_dirty = True
+
     def close(self) -> None:
-        """Close the overlay window and any open custom snooze dialog."""
+        """Close the overlay window, monitor listeners, and any open custom snooze dialog."""
+        self._unbind_monitor_signals()
+        self._disconnect_monitors_list_listener()
         if self._custom_snooze_dialog is not None:
             self._custom_snooze_dialog.close()
             self._custom_snooze_dialog = None
@@ -341,6 +572,9 @@ class Gtk4LayerOverlay:
             Gtk4LayerShell.init_for_window(window)
             Gtk4LayerShell.set_namespace(window, "manu-buddy")
             Gtk4LayerShell.set_layer(window, Gtk4LayerShell.Layer.OVERLAY)
+            selected_mon, _ = self._resolve_selected_gdk_monitor()
+            if selected_mon is not None:
+                Gtk4LayerShell.set_monitor(window, selected_mon)
             for edge in (
                 Gtk4LayerShell.Edge.TOP,
                 Gtk4LayerShell.Edge.BOTTOM,
@@ -394,10 +628,11 @@ class Gtk4LayerOverlay:
         self._force_full_clear = True
         frame = self._current_frame
         if frame is not None and frame.visible:
+            ox, oy = self._surface_origin()
             self._update_input_region(
                 visible=True,
-                x=int(math.floor(frame.x)),
-                y=int(math.floor(frame.y)),
+                x=int(math.floor(frame.x - ox)),
+                y=int(math.floor(frame.y - oy)),
                 width=max(1, int(math.ceil(frame.width))),
                 height=max(1, int(math.ceil(frame.height))),
             )
@@ -449,8 +684,9 @@ class Gtk4LayerOverlay:
         widget.add_controller(right_click)
 
     def _on_gesture_drag_begin(self, _gesture: Gtk.GestureDrag, start_x: float, start_y: float) -> None:
-        self._drag_start_x = float(start_x)
-        self._drag_start_y = float(start_y)
+        ox, oy = self._surface_origin()
+        self._drag_start_x = float(start_x) + ox
+        self._drag_start_y = float(start_y) + oy
         self._is_dragging = False
         self._drag_samples.clear()
         self._drag_samples.append((time.monotonic(), self._drag_start_x, self._drag_start_y))
@@ -493,10 +729,11 @@ class Gtk4LayerOverlay:
             self._on_drag_end(self._drag_start_x, self._drag_start_y, 0.0, 0.0)
         elif self._current_frame is not None and self._current_frame.visible:
             f = self._current_frame
+            ox, oy = self._surface_origin()
             self._update_input_region(
                 visible=True,
-                x=int(math.floor(f.x)),
-                y=int(math.floor(f.y)),
+                x=int(math.floor(f.x - ox)),
+                y=int(math.floor(f.y - oy)),
                 width=max(1, int(math.ceil(f.width))),
                 height=max(1, int(math.ceil(f.height))),
             )
@@ -518,19 +755,72 @@ class Gtk4LayerOverlay:
     def _setup_context_menu(self, window: Gtk.Window, parent: Gtk.Widget) -> None:
         action_group = Gio.SimpleActionGroup()
 
+        for name, cb in (
+            ("nap-now", self._on_action_nap_now),
+            ("jump-window", self._on_action_jump_to_window),
+            ("jump-down", self._on_action_jump_down),
+            ("toggle-perching", self._on_action_toggle_perching),
+            ("snooze-custom", self._on_action_snooze_custom),
+            ("reload-config", self._on_action_reload_config),
+            ("quit", self._on_action_quit),
+        ):
+            act = Gio.SimpleAction.new(name, None)
+            act.connect("activate", cb)
+            action_group.add_action(act)
+
+        scale_action = Gio.SimpleAction.new("set-scale", GLib.VariantType.new("d"))
+        scale_action.connect("activate", self._on_action_set_scale)
+        action_group.add_action(scale_action)
+
+        monitor_action = Gio.SimpleAction.new("set-monitor", GLib.VariantType.new("i"))
+        monitor_action.connect("activate", self._on_action_set_monitor)
+        action_group.add_action(monitor_action)
+
         snooze_action = Gio.SimpleAction.new("snooze", GLib.VariantType.new("i"))
         snooze_action.connect("activate", self._on_action_snooze)
         action_group.add_action(snooze_action)
 
-        custom_snooze_action = Gio.SimpleAction.new("snooze-custom", None)
-        custom_snooze_action.connect("activate", self._on_action_snooze_custom)
-        action_group.add_action(custom_snooze_action)
-
-        quit_action = Gio.SimpleAction.new("quit", None)
-        quit_action.connect("activate", self._on_action_quit)
-        action_group.add_action(quit_action)
-
         window.insert_action_group("manu", action_group)
+
+        popover = Gtk.PopoverMenu.new_from_model(self._build_context_menu_model())
+        popover.set_parent(parent)
+        popover.set_has_arrow(False)
+        popover.set_autohide(True)
+        self._popover = popover
+        self._menu_dirty = False
+
+    def _build_context_menu_model(self) -> Gio.Menu:
+        root_menu = Gio.Menu()
+
+        actions_section = Gio.Menu()
+        actions_section.append("Take a Nap", "manu.nap-now")
+        if self._menu_is_perched:
+            actions_section.append("Jump Down", "manu.jump-down")
+        elif self._menu_can_jump_to_window:
+            actions_section.append("Jump to Window", "manu.jump-window")
+        root_menu.append_section("Actions", actions_section)
+
+        behavior_section = Gio.Menu()
+        floor_only = not self._menu_enable_perching
+        floor_label = "✓ Floor Only (No Perching)" if floor_only else "Floor Only (No Perching)"
+        behavior_section.append(floor_label, "manu.toggle-perching")
+        for label, scale_val in (("Small (75%)", 0.75), ("Medium (100%)", 1.0), ("Large (125%)", 1.25)):
+            active = abs(self._menu_sprite_scale - scale_val) < 0.08
+            prefix = "● " if active else "   "
+            item = Gio.MenuItem.new(f"Size: {prefix}{label}", None)
+            item.set_action_and_target_value("manu.set-scale", GLib.Variant("d", scale_val))
+            behavior_section.append_item(item)
+        root_menu.append_section("Behavior", behavior_section)
+
+        if len(self._menu_monitors) > 1:
+            mon_section = Gio.Menu()
+            for mon in self._menu_monitors:
+                active = mon.index == self._menu_active_monitor_index
+                prefix = "● " if active else "   "
+                item = Gio.MenuItem.new(f"{prefix}{mon.name}", None)
+                item.set_action_and_target_value("manu.set-monitor", GLib.Variant("i", mon.index))
+                mon_section.append_item(item)
+            root_menu.append_section("Monitor", mon_section)
 
         snooze_section = Gio.Menu()
         for minutes in self._snooze_presets:
@@ -538,19 +828,14 @@ class Gtk4LayerOverlay:
             item.set_action_and_target_value("manu.snooze", GLib.Variant("i", minutes))
             snooze_section.append_item(item)
         snooze_section.append("Snooze Custom...", "manu.snooze-custom")
-
-        quit_section = Gio.Menu()
-        quit_section.append("Quit", "manu.quit")
-
-        root_menu = Gio.Menu()
         root_menu.append_section("Snooze", snooze_section)
-        root_menu.append_section(None, quit_section)
 
-        popover = Gtk.PopoverMenu.new_from_model(root_menu)
-        popover.set_parent(parent)
-        popover.set_has_arrow(False)
-        popover.set_autohide(True)
-        self._popover = popover
+        app_section = Gio.Menu()
+        app_section.append("Reload Config", "manu.reload-config")
+        app_section.append("Quit", "manu.quit")
+        root_menu.append_section(None, app_section)
+
+        return root_menu
 
     def _on_right_click_pressed(
         self,
@@ -561,6 +846,9 @@ class Gtk4LayerOverlay:
     ) -> None:
         if self._popover is None:
             return
+        if self._menu_dirty:
+            self._popover.set_menu_model(self._build_context_menu_model())
+            self._menu_dirty = False
         draw_h = self._drawing_area.get_height() if self._drawing_area is not None else 0
         if draw_h > 0 and y > draw_h * 0.5:
             self._popover.set_position(Gtk.PositionType.TOP)
@@ -573,6 +861,34 @@ class Gtk4LayerOverlay:
         rect.height = 1
         self._popover.set_pointing_to(rect)
         self._popover.popup()
+
+    def _on_action_nap_now(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
+        if self._on_nap_now is not None:
+            self._on_nap_now()
+
+    def _on_action_jump_to_window(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
+        if self._on_jump_to_window is not None:
+            self._on_jump_to_window()
+
+    def _on_action_jump_down(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
+        if self._on_jump_down is not None:
+            self._on_jump_down()
+
+    def _on_action_toggle_perching(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
+        if self._on_toggle_perching is not None:
+            self._on_toggle_perching(not self._menu_enable_perching)
+
+    def _on_action_set_scale(self, _action: Gio.SimpleAction, param: GLib.Variant | None) -> None:
+        if param is not None and self._on_set_scale is not None:
+            self._on_set_scale(float(param.get_double()))
+
+    def _on_action_set_monitor(self, _action: Gio.SimpleAction, param: GLib.Variant | None) -> None:
+        if param is not None and self._on_select_monitor is not None:
+            self._on_select_monitor(int(param.get_int32()))
+
+    def _on_action_reload_config(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
+        if self._on_reload_config is not None:
+            self._on_reload_config()
 
     def _on_action_snooze(self, _action: Gio.SimpleAction, param: GLib.Variant | None) -> None:
         if param is None:
@@ -692,22 +1008,26 @@ class Gtk4LayerOverlay:
         surface_h: int,
         *,
         pad: int = _DIRTY_RECT_PAD_PX,
+        origin_x: float = 0.0,
+        origin_y: float = 0.0,
     ) -> tuple[int, int, int, int] | None:
         """Compute padded integer bounding box covering sprite and particles, clamped to surface."""
         if frame is None or not frame.visible:
             return None
 
-        min_x = float(frame.x)
-        min_y = float(frame.y)
-        max_x = float(frame.x + frame.width)
-        max_y = float(frame.y + frame.height)
+        min_x = float(frame.x) - origin_x
+        min_y = float(frame.y) - origin_y
+        max_x = float(frame.x + frame.width) - origin_x
+        max_y = float(frame.y + frame.height) - origin_y
 
         for particle in frame.particles:
             radius = _PARTICLE_BASE_RADIUS_PX * max(0.2, float(particle.scale))
-            min_x = min(min_x, float(particle.x) - radius)
-            min_y = min(min_y, float(particle.y) - radius)
-            max_x = max(max_x, float(particle.x) + radius)
-            max_y = max(max_y, float(particle.y) + radius)
+            px = float(particle.x) - origin_x
+            py = float(particle.y) - origin_y
+            min_x = min(min_x, px - radius)
+            min_y = min(min_y, py - radius)
+            max_x = max(max_x, px + radius)
+            max_y = max(max_y, py + radius)
 
         x0 = int(math.floor(min_x)) - pad
         y0 = int(math.floor(min_y)) - pad
@@ -745,8 +1065,9 @@ class Gtk4LayerOverlay:
 
     def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, width: int, height: int) -> None:
         frame = self._current_frame
+        ox, oy = self._surface_origin()
         size_changed = self._last_surface_size != (width, height)
-        curr_bounds = self._compute_frame_bounds(frame, width, height)
+        curr_bounds = self._compute_frame_bounds(frame, width, height, origin_x=ox, origin_y=oy)
 
         needs_full_clear = (
             self._force_full_clear
@@ -795,13 +1116,15 @@ class Gtk4LayerOverlay:
             surf_h = max(1, surface.get_height())
             sx = frame.width / surf_w
             sy = frame.height / surf_h
+            draw_x = frame.x - ox
+            draw_y = frame.y - oy
 
             cr.save()
             if clip.directional and frame.facing == Facing.LEFT:
-                cr.translate(frame.x + frame.width, frame.y)
+                cr.translate(draw_x + frame.width, draw_y)
                 cr.scale(-sx, sy)
             else:
-                cr.translate(frame.x, frame.y)
+                cr.translate(draw_x, draw_y)
                 cr.scale(sx, sy)
             cr.set_source_surface(surface, 0.0, 0.0)
             cr.get_source().set_filter(cairo.FILTER_GOOD)
@@ -809,16 +1132,23 @@ class Gtk4LayerOverlay:
             cr.restore()
 
         for particle in frame.particles:
-            self._draw_particle(cr, particle)
+            self._draw_particle(cr, particle, origin_x=ox, origin_y=oy)
 
-    def _draw_particle(self, cr: cairo.Context, particle: Particle) -> None:
+    def _draw_particle(
+        self,
+        cr: cairo.Context,
+        particle: Particle,
+        *,
+        origin_x: float = 0.0,
+        origin_y: float = 0.0,
+    ) -> None:
         alpha = max(0.0, min(1.0, float(particle.alpha)))
         scale = max(0.2, float(particle.scale))
         if alpha <= 0.01:
             return
 
         cr.save()
-        cr.translate(particle.x, particle.y)
+        cr.translate(particle.x - origin_x, particle.y - origin_y)
         cr.scale(scale, scale)
 
         if particle.kind == ParticleKind.ZZZ:

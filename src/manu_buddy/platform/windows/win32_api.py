@@ -38,6 +38,7 @@ WM_RBUTTONUP = 0x0205
 WM_CONTEXTMENU = 0x007B
 WM_DPICHANGED = 0x02E0
 WM_DISPLAYCHANGE = 0x007E
+WM_SETTINGCHANGE = 0x001A
 WM_APP = 0x8000
 WM_TRAY_CALLBACK = WM_APP + 10
 WM_RUNNER_INVOKE = WM_APP + 11
@@ -90,6 +91,8 @@ MF_STRING = 0x00000000
 MF_SEPARATOR = 0x00000800
 MF_GRAYED = 0x00000001
 MF_DISABLED = 0x00000002
+MF_CHECKED = 0x00000008
+MF_POPUP = 0x00000010
 TPM_LEFTALIGN = 0x0000
 TPM_BOTTOMALIGN = 0x0020
 TPM_RETURNCMD = 0x0100
@@ -99,9 +102,11 @@ TPM_RIGHTBUTTON = 0x0002
 # System metrics / monitor / DPI
 SM_CXSCREEN = 0
 SM_CYSCREEN = 1
+SPI_SETWORKAREA = 0x002F
 SPI_GETWORKAREA = 0x0030
 MONITOR_DEFAULTTOPRIMARY = 0x00000001
 MONITOR_DEFAULTTONEAREST = 0x00000002
+MONITORINFOF_PRIMARY = 0x00000001
 MDT_EFFECTIVE_DPI = 0
 DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = ctypes.c_void_p(-4)
 
@@ -275,6 +280,34 @@ class MONITORINFO(ctypes.Structure):
         ("rcWork", RECT),
         ("dwFlags", wintypes.DWORD),
     ]
+
+
+class MONITORINFOEXW(ctypes.Structure):
+    _fields_ = [
+        ("cbSize", wintypes.DWORD),
+        ("rcMonitor", RECT),
+        ("rcWork", RECT),
+        ("dwFlags", wintypes.DWORD),
+        ("szDevice", wintypes.WCHAR * 32),
+    ]
+
+
+if IS_WINDOWS:
+    MONITORENUMPROC = ctypes.WINFUNCTYPE(
+        wintypes.BOOL,
+        wintypes.HMONITOR,
+        wintypes.HDC,
+        ctypes.POINTER(RECT),
+        LPARAM,
+    )
+else:
+    MONITORENUMPROC = ctypes.CFUNCTYPE(
+        wintypes.BOOL,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.POINTER(RECT),
+        LPARAM,
+    )
 
 
 class ICONINFO(ctypes.Structure):
@@ -509,8 +542,15 @@ def ensure_win32_bound() -> None:
     user32.MonitorFromPoint.restype = wintypes.HMONITOR
     user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
     user32.MonitorFromWindow.restype = wintypes.HMONITOR
-    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.POINTER(MONITORINFO)]
+    user32.GetMonitorInfoW.argtypes = [wintypes.HMONITOR, ctypes.c_void_p]
     user32.GetMonitorInfoW.restype = wintypes.BOOL
+    user32.EnumDisplayMonitors.argtypes = [
+        wintypes.HDC,
+        ctypes.POINTER(RECT),
+        MONITORENUMPROC,
+        LPARAM,
+    ]
+    user32.EnumDisplayMonitors.restype = wintypes.BOOL
     user32.SetWinEventHook.argtypes = [
         wintypes.DWORD,
         wintypes.DWORD,

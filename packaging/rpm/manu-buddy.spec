@@ -2,7 +2,7 @@
 %global py_name manu_buddy
 
 Name:           %{pkg_name}
-Version:        %{?pkg_version}%{!?pkg_version:0.1.0}
+Version:        %{?pkg_version}%{!?pkg_version:0.2.0}
 Release:        1%{?dist}
 Summary:        Lightweight living desktop pet featuring Manu the cat
 
@@ -83,5 +83,8 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import manu_buddy.core.
 %{_datadir}/icons/hicolor/*/apps/manu-buddy.png
 
 %changelog
+* Sat Dec 12 2026 assalute <assalute@users.noreply.github.com> - 0.2.0-1
+- Add multi-window Z-order landing/perching, full perched behaviors, circadian rhythm, user-configured calm apps, runtime menu controls, live config reload, and live display/DPI/multi-monitor handling
+
 * Thu Dec 10 2026 assalute <assalute@users.noreply.github.com> - 0.1.0-1
 - Initial Fedora 44 noarch RPM package for Manu Desktop Buddy

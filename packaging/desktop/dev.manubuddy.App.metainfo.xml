@@ -28,6 +28,16 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.2.0" date="2026-12-12">
+      <description>
+        <p>
+          Added full perched behaviors (nap, groom, meow, playful roll on windows),
+          multi-window Z-order landing and perching, circadian rhythm, user-configured
+          calm apps, runtime menu controls (nap, jump, floor-only, size, monitor
+          selector, live config reload), and live display/DPI adaptation.
+        </p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-10">
       <description>
         <p>Initial Fedora Linux KDE Plasma 6 Wayland release.</p>

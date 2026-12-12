@@ -21,7 +21,20 @@ _TRAY_ICON_UID = 1
 _CMD_WAKE = 3001
 _CMD_SNOOZE_CUSTOM = 3002
 _CMD_QUIT = 3003
+_CMD_NAP = 3004
+_CMD_JUMP_WINDOW = 3005
+_CMD_JUMP_DOWN = 3006
+_CMD_FLOOR_ONLY = 3007
+_CMD_RELOAD_CONFIG = 3008
 _CMD_SNOOZE_BASE = 4000
+_CMD_SIZE_BASE = 4100
+_CMD_MONITOR_BASE = 4200
+
+_SIZE_OPTIONS: tuple[tuple[str, float], ...] = (
+    ("Small (75%)", 0.75),
+    ("Medium (100%)", 1.0),
+    ("Large (125%)", 1.25),
+)
 
 
 def format_tray_tooltip(is_snoozing: bool, remaining_seconds: float = 0.0) -> str:
@@ -79,6 +92,13 @@ class WindowsTrayIcon:
         self._on_snooze = on_snooze
         self._on_snooze_custom = on_snooze_custom
         self._on_quit = on_quit
+        self._on_nap_now: Callable[[], None] | None = None
+        self._on_jump_to_window: Callable[[], None] | None = None
+        self._on_jump_down: Callable[[], None] | None = None
+        self._on_toggle_perching: Callable[[bool], None] | None = None
+        self._on_set_scale: Callable[[float], None] | None = None
+        self._on_select_monitor: Callable[[int], None] | None = None
+        self._on_reload_config: Callable[[], None] | None = None
 
         self._hwnd: Any = None
         self._hicon: Any = None
@@ -89,6 +109,12 @@ class WindowsTrayIcon:
         self._added = False
         self._is_snoozing = False
         self._remaining_seconds = 0.0
+        self._is_perched = False
+        self._can_jump_to_window = False
+        self._enable_perching = True
+        self._sprite_scale = 1.0
+        self._monitors: tuple[Any, ...] = ()
+        self._active_monitor_index = 0
 
     def set_on_wake(self, cb: Callable[[], None]) -> None:
         self._on_wake = cb
@@ -101,6 +127,44 @@ class WindowsTrayIcon:
 
     def set_on_quit(self, cb: Callable[[], None]) -> None:
         self._on_quit = cb
+
+    def set_on_nap_now(self, cb: Callable[[], None]) -> None:
+        self._on_nap_now = cb
+
+    def set_on_jump_to_window(self, cb: Callable[[], None]) -> None:
+        self._on_jump_to_window = cb
+
+    def set_on_jump_down(self, cb: Callable[[], None]) -> None:
+        self._on_jump_down = cb
+
+    def set_on_toggle_perching(self, cb: Callable[[bool], None]) -> None:
+        self._on_toggle_perching = cb
+
+    def set_on_set_scale(self, cb: Callable[[float], None]) -> None:
+        self._on_set_scale = cb
+
+    def set_on_select_monitor(self, cb: Callable[[int], None]) -> None:
+        self._on_select_monitor = cb
+
+    def set_on_reload_config(self, cb: Callable[[], None]) -> None:
+        self._on_reload_config = cb
+
+    def set_controls_state(
+        self,
+        *,
+        is_perched: bool,
+        can_jump_to_window: bool,
+        enable_perching: bool,
+        sprite_scale: float,
+        monitors: Sequence[Any],
+        active_monitor_index: int,
+    ) -> None:
+        self._is_perched = bool(is_perched)
+        self._can_jump_to_window = bool(can_jump_to_window)
+        self._enable_perching = bool(enable_perching)
+        self._sprite_scale = float(sprite_scale)
+        self._monitors = tuple(monitors)
+        self._active_monitor_index = int(active_monitor_index)
 
     def set_snoozing(self, is_snoozing: bool, *, remaining_seconds: float = 0.0) -> None:
         self._is_snoozing = bool(is_snoozing)
@@ -252,6 +316,41 @@ class WindowsTrayIcon:
                 w32.user32.AppendMenuW(hmenu, w32.MF_STRING, _CMD_WAKE, "Wake Manu Now")
                 w32.user32.AppendMenuW(hmenu, w32.MF_SEPARATOR, 0, None)
 
+            nap_flags = w32.MF_STRING | (w32.MF_GRAYED if self._is_snoozing else 0)
+            w32.user32.AppendMenuW(hmenu, nap_flags, _CMD_NAP, "Take a Nap")
+            if self._is_perched:
+                w32.user32.AppendMenuW(hmenu, nap_flags, _CMD_JUMP_DOWN, "Jump Down")
+            else:
+                jump_flags = w32.MF_STRING | (
+                    0 if ((not self._is_snoozing) and self._can_jump_to_window) else w32.MF_GRAYED
+                )
+                w32.user32.AppendMenuW(hmenu, jump_flags, _CMD_JUMP_WINDOW, "Jump to Window")
+
+            floor_flags = w32.MF_STRING | (0 if self._enable_perching else w32.MF_CHECKED)
+            w32.user32.AppendMenuW(hmenu, floor_flags, _CMD_FLOOR_ONLY, "Floor Only (No Perching)")
+
+            size_menu = w32.user32.CreatePopupMenu()
+            if size_menu:
+                for idx, (label, scale_val) in enumerate(_SIZE_OPTIONS):
+                    flags = w32.MF_STRING | (
+                        w32.MF_CHECKED if abs(self._sprite_scale - scale_val) < 0.08 else 0
+                    )
+                    w32.user32.AppendMenuW(size_menu, flags, _CMD_SIZE_BASE + idx, label)
+                w32.user32.AppendMenuW(hmenu, w32.MF_POPUP, int(size_menu), "Size")
+
+            if len(self._monitors) > 1:
+                mon_menu = w32.user32.CreatePopupMenu()
+                if mon_menu:
+                    for mon in self._monitors:
+                        mon_idx = int(getattr(mon, "index", 0))
+                        mon_name = str(getattr(mon, "name", f"Monitor {mon_idx + 1}"))
+                        flags = w32.MF_STRING | (
+                            w32.MF_CHECKED if mon_idx == self._active_monitor_index else 0
+                        )
+                        w32.user32.AppendMenuW(mon_menu, flags, _CMD_MONITOR_BASE + mon_idx, mon_name)
+                    w32.user32.AppendMenuW(hmenu, w32.MF_POPUP, int(mon_menu), "Monitor")
+
+            w32.user32.AppendMenuW(hmenu, w32.MF_SEPARATOR, 0, None)
             for idx, minutes in enumerate(self._snooze_presets):
                 w32.user32.AppendMenuW(
                     hmenu,
@@ -262,6 +361,7 @@ class WindowsTrayIcon:
             if self._on_snooze_custom is not None:
                 w32.user32.AppendMenuW(hmenu, w32.MF_STRING, _CMD_SNOOZE_CUSTOM, "Custom snooze...")
             w32.user32.AppendMenuW(hmenu, w32.MF_SEPARATOR, 0, None)
+            w32.user32.AppendMenuW(hmenu, w32.MF_STRING, _CMD_RELOAD_CONFIG, "Reload Config")
             w32.user32.AppendMenuW(hmenu, w32.MF_STRING, _CMD_QUIT, "Quit Manu")
 
             pt = w32.POINT()
@@ -287,10 +387,30 @@ class WindowsTrayIcon:
             return
         if cmd == _CMD_WAKE and self._on_wake is not None:
             self._on_wake()
+        elif cmd == _CMD_NAP and self._on_nap_now is not None:
+            self._on_nap_now()
+        elif cmd == _CMD_JUMP_WINDOW and self._on_jump_to_window is not None:
+            self._on_jump_to_window()
+        elif cmd == _CMD_JUMP_DOWN and self._on_jump_down is not None:
+            self._on_jump_down()
+        elif cmd == _CMD_FLOOR_ONLY and self._on_toggle_perching is not None:
+            self._on_toggle_perching(not self._enable_perching)
+        elif cmd == _CMD_RELOAD_CONFIG and self._on_reload_config is not None:
+            self._on_reload_config()
         elif cmd == _CMD_SNOOZE_CUSTOM and self._on_snooze_custom is not None:
             self._on_snooze_custom()
         elif cmd == _CMD_QUIT and self._on_quit is not None:
             self._on_quit()
+        elif _CMD_SIZE_BASE <= cmd < _CMD_SIZE_BASE + len(_SIZE_OPTIONS):
+            if self._on_set_scale is not None:
+                self._on_set_scale(_SIZE_OPTIONS[cmd - _CMD_SIZE_BASE][1])
+        elif cmd >= _CMD_MONITOR_BASE and self._monitors:
+            mon_idx = cmd - _CMD_MONITOR_BASE
+            if (
+                any(int(getattr(m, "index", -1)) == mon_idx for m in self._monitors)
+                and self._on_select_monitor is not None
+            ):
+                self._on_select_monitor(mon_idx)
         elif _CMD_SNOOZE_BASE <= cmd < _CMD_SNOOZE_BASE + len(self._snooze_presets):
             if self._on_snooze is not None:
                 self._on_snooze(self._snooze_presets[cmd - _CMD_SNOOZE_BASE])

@@ -277,6 +277,23 @@ class WindowsGameDetector:
             self._exe_path_cache.clear()
         self._reevaluate()
 
+    def update_config(self, config: Any) -> None:
+        """Apply refreshed game-detection config without restarting polling."""
+        gd_cfg = getattr(config, "game_detection", config)
+        self._enable_process_heuristics = bool(
+            getattr(gd_cfg, "enable_process_heuristics", self._enable_process_heuristics)
+        )
+        self._restore_debounce_seconds = max(
+            0.0,
+            float(getattr(gd_cfg, "restore_debounce_seconds", self._restore_debounce_seconds)),
+        )
+        allow_raw = getattr(gd_cfg, "always_allow_apps", DEFAULT_ALWAYS_ALLOW_APPS)
+        self._allow_apps = tuple(allow_raw) if allow_raw else DEFAULT_ALWAYS_ALLOW_APPS
+        suppress_raw = getattr(gd_cfg, "always_suppress_apps", ())
+        self._suppress_apps = tuple(suppress_raw) if suppress_raw else ()
+        self._exe_path_cache.clear()
+        self._reevaluate()
+
     def _on_poll_tick(self) -> bool:
         if not self._started:
             self._poll_source = None

@@ -271,6 +271,22 @@ class LinuxGameDetector:
         self._active_window = window
         self._recompute_state()
 
+    def update_config(self, config: Any) -> None:
+        """Apply refreshed game-detection config without restarting D-Bus watchers."""
+        self._enable_process_heuristics = bool(
+            _cfg_get(config, "enable_process_heuristics", self._enable_process_heuristics)
+        )
+        self._restore_debounce_seconds = max(
+            0.0,
+            float(_cfg_get(config, "restore_debounce_seconds", self._restore_debounce_seconds)),
+        )
+        cfg_allow = _cfg_get(config, "always_allow_apps", DEFAULT_ALWAYS_ALLOW_APPS)
+        cfg_suppress = _cfg_get(config, "always_suppress_apps", ())
+        self._always_allow = tuple(str(a).strip().lower() for a in cfg_allow if str(a).strip())
+        self._always_suppress = tuple(str(a).strip().lower() for a in cfg_suppress if str(a).strip())
+        self._cached_pid_key = None
+        self._recompute_state()
+
     def set_gamemode_client_count(self, client_count: int) -> None:
         """Update tracked GameMode ``ClientCount`` and re-evaluate gaming state."""
         self._gamemode_clients = max(0, int(client_count))

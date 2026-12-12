@@ -33,6 +33,18 @@ class ScreenGeometry:
 
 
 @dataclass(frozen=True)
+class MonitorInfo:
+    """Metadata describing an attached physical/logical display output."""
+
+    index: int
+    name: str
+    screen: Rect
+    work_area: Rect
+    scale_factor: float = 1.0
+    is_primary: bool = False
+
+
+@dataclass(frozen=True)
 class WindowSnapshot:
     """Active window metadata pushed by the platform WindowTracker."""
 

@@ -133,10 +133,26 @@ DBUSMENU_INTROSPECTION_XML = f"""
 
 _MENU_ID_WAKE = 1
 _MENU_ID_SEP_1 = 2
+_MENU_ID_NAP = 3
+_MENU_ID_JUMP_WINDOW = 4
+_MENU_ID_JUMP_DOWN = 5
+_MENU_ID_FLOOR_ONLY = 6
+_MENU_ID_SIZE_MENU = 7
+_MENU_ID_MONITOR_MENU = 8
+_MENU_ID_SEP_ACTIONS = 9
 _MENU_ID_SNOOZE_BASE = 10
 _MENU_ID_SNOOZE_CUSTOM = 80
+_MENU_ID_RELOAD_CONFIG = 85
 _MENU_ID_SEP_2 = 90
 _MENU_ID_QUIT = 99
+_MENU_ID_SIZE_BASE = 200
+_MENU_ID_MONITOR_BASE = 300
+
+_SIZE_OPTIONS: tuple[tuple[str, float], ...] = (
+    ("Small (75%)", 0.75),
+    ("Medium (100%)", 1.0),
+    ("Large (125%)", 1.25),
+)
 
 
 def load_sni_icon_pixmap(icon_path: str | Path | None, size: int = 32) -> list[tuple[int, int, bytes]]:
@@ -245,6 +261,20 @@ class LinuxTrayIcon:
         self._on_snooze: Callable[[int], None] | None = None
         self._on_snooze_custom: Callable[[], None] | None = None
         self._on_quit: Callable[[], None] | None = None
+        self._on_nap_now: Callable[[], None] | None = None
+        self._on_jump_to_window: Callable[[], None] | None = None
+        self._on_jump_down: Callable[[], None] | None = None
+        self._on_toggle_perching: Callable[[bool], None] | None = None
+        self._on_set_scale: Callable[[float], None] | None = None
+        self._on_select_monitor: Callable[[int], None] | None = None
+        self._on_reload_config: Callable[[], None] | None = None
+
+        self._is_perched: bool = False
+        self._can_jump_to_window: bool = False
+        self._enable_perching: bool = True
+        self._sprite_scale: float = 1.0
+        self._monitors: tuple[Any, ...] = ()
+        self._active_monitor_index: int = 0
 
     @staticmethod
     def _resolve_icon_path(explicit: str | Path | None) -> Path | None:
@@ -268,6 +298,56 @@ class LinuxTrayIcon:
 
     def set_on_quit(self, cb: Callable[[], None]) -> None:
         self._on_quit = cb
+
+    def set_on_nap_now(self, cb: Callable[[], None]) -> None:
+        self._on_nap_now = cb
+
+    def set_on_jump_to_window(self, cb: Callable[[], None]) -> None:
+        self._on_jump_to_window = cb
+
+    def set_on_jump_down(self, cb: Callable[[], None]) -> None:
+        self._on_jump_down = cb
+
+    def set_on_toggle_perching(self, cb: Callable[[bool], None]) -> None:
+        self._on_toggle_perching = cb
+
+    def set_on_set_scale(self, cb: Callable[[float], None]) -> None:
+        self._on_set_scale = cb
+
+    def set_on_select_monitor(self, cb: Callable[[int], None]) -> None:
+        self._on_select_monitor = cb
+
+    def set_on_reload_config(self, cb: Callable[[], None]) -> None:
+        self._on_reload_config = cb
+
+    def set_controls_state(
+        self,
+        *,
+        is_perched: bool,
+        can_jump_to_window: bool,
+        enable_perching: bool,
+        sprite_scale: float,
+        monitors: Sequence[Any],
+        active_monitor_index: int,
+    ) -> None:
+        self._is_perched = bool(is_perched)
+        self._can_jump_to_window = bool(can_jump_to_window)
+        self._enable_perching = bool(enable_perching)
+        self._sprite_scale = float(sprite_scale)
+        self._monitors = tuple(monitors)
+        self._active_monitor_index = int(active_monitor_index)
+        self._revision += 1
+        if self._bus is not None and self._started:
+            try:
+                self._bus.emit_signal(
+                    None,
+                    MENU_OBJECT_PATH,
+                    MENU_INTERFACE,
+                    "LayoutUpdated",
+                    GLib.Variant("(ui)", (self._revision, 0)),
+                )
+            except Exception:
+                logger.debug("Failed to emit tray controls LayoutUpdated", exc_info=True)
 
     @property
     def is_snoozing(self) -> bool:
@@ -422,6 +502,44 @@ class LinuxTrayIcon:
         except Exception as exc:
             logger.warning("Could not register tray icon with StatusNotifierWatcher: %s", exc)
 
+    def _size_submenu_items(self) -> list[tuple[int, dict[str, GLib.Variant]]]:
+        items: list[tuple[int, dict[str, GLib.Variant]]] = []
+        for idx, (label, scale_val) in enumerate(_SIZE_OPTIONS):
+            active = abs(self._sprite_scale - scale_val) < 0.08
+            items.append(
+                (
+                    _MENU_ID_SIZE_BASE + idx,
+                    {
+                        "label": GLib.Variant("s", label),
+                        "enabled": GLib.Variant("b", True),
+                        "visible": GLib.Variant("b", True),
+                        "toggle-type": GLib.Variant("s", "radio"),
+                        "toggle-state": GLib.Variant("i", 1 if active else 0),
+                    },
+                )
+            )
+        return items
+
+    def _monitor_submenu_items(self) -> list[tuple[int, dict[str, GLib.Variant]]]:
+        items: list[tuple[int, dict[str, GLib.Variant]]] = []
+        for mon in self._monitors:
+            idx = int(getattr(mon, "index", 0))
+            name = str(getattr(mon, "name", f"Monitor {idx + 1}"))
+            active = idx == self._active_monitor_index
+            items.append(
+                (
+                    _MENU_ID_MONITOR_BASE + idx,
+                    {
+                        "label": GLib.Variant("s", name),
+                        "enabled": GLib.Variant("b", True),
+                        "visible": GLib.Variant("b", True),
+                        "toggle-type": GLib.Variant("s", "radio"),
+                        "toggle-state": GLib.Variant("i", 1 if active else 0),
+                    },
+                )
+            )
+        return items
+
     def _menu_items(self) -> list[tuple[int, dict[str, GLib.Variant]]]:
         items: list[tuple[int, dict[str, GLib.Variant]]] = [
             (
@@ -442,7 +560,81 @@ class LinuxTrayIcon:
                     "visible": GLib.Variant("b", True),
                 },
             ),
+            (
+                _MENU_ID_NAP,
+                {
+                    "label": GLib.Variant("s", "Take a Nap"),
+                    "enabled": GLib.Variant("b", not self._snoozing),
+                    "visible": GLib.Variant("b", True),
+                },
+            ),
         ]
+        if self._is_perched:
+            items.append(
+                (
+                    _MENU_ID_JUMP_DOWN,
+                    {
+                        "label": GLib.Variant("s", "Jump Down"),
+                        "enabled": GLib.Variant("b", not self._snoozing),
+                        "visible": GLib.Variant("b", True),
+                    },
+                )
+            )
+        else:
+            items.append(
+                (
+                    _MENU_ID_JUMP_WINDOW,
+                    {
+                        "label": GLib.Variant("s", "Jump to Window"),
+                        "enabled": GLib.Variant("b", (not self._snoozing) and self._can_jump_to_window),
+                        "visible": GLib.Variant("b", True),
+                    },
+                )
+            )
+        items.append(
+            (
+                _MENU_ID_FLOOR_ONLY,
+                {
+                    "label": GLib.Variant("s", "Floor Only (No Perching)"),
+                    "enabled": GLib.Variant("b", True),
+                    "visible": GLib.Variant("b", True),
+                    "toggle-type": GLib.Variant("s", "checkmark"),
+                    "toggle-state": GLib.Variant("i", 0 if self._enable_perching else 1),
+                },
+            )
+        )
+        items.append(
+            (
+                _MENU_ID_SIZE_MENU,
+                {
+                    "label": GLib.Variant("s", "Size"),
+                    "enabled": GLib.Variant("b", True),
+                    "visible": GLib.Variant("b", True),
+                    "children-display": GLib.Variant("s", "submenu"),
+                },
+            )
+        )
+        if len(self._monitors) > 1:
+            items.append(
+                (
+                    _MENU_ID_MONITOR_MENU,
+                    {
+                        "label": GLib.Variant("s", "Monitor"),
+                        "enabled": GLib.Variant("b", True),
+                        "visible": GLib.Variant("b", True),
+                        "children-display": GLib.Variant("s", "submenu"),
+                    },
+                )
+            )
+        items.append(
+            (
+                _MENU_ID_SEP_ACTIONS,
+                {
+                    "type": GLib.Variant("s", "separator"),
+                    "visible": GLib.Variant("b", True),
+                },
+            )
+        )
         for idx, minutes in enumerate(self._snooze_presets):
             items.append(
                 (
@@ -475,6 +667,16 @@ class LinuxTrayIcon:
         )
         items.append(
             (
+                _MENU_ID_RELOAD_CONFIG,
+                {
+                    "label": GLib.Variant("s", "Reload Config"),
+                    "enabled": GLib.Variant("b", True),
+                    "visible": GLib.Variant("b", True),
+                },
+            )
+        )
+        items.append(
+            (
                 _MENU_ID_QUIT,
                 {
                     "label": GLib.Variant("s", "Quit"),
@@ -492,10 +694,48 @@ class LinuxTrayIcon:
                 self._on_wake()
             return True
 
+        if item_id == _MENU_ID_NAP:
+            if self._on_nap_now is not None:
+                self._on_nap_now()
+            return True
+
+        if item_id == _MENU_ID_JUMP_WINDOW:
+            if self._on_jump_to_window is not None:
+                self._on_jump_to_window()
+            return True
+
+        if item_id == _MENU_ID_JUMP_DOWN:
+            if self._on_jump_down is not None:
+                self._on_jump_down()
+            return True
+
+        if item_id == _MENU_ID_FLOOR_ONLY:
+            if self._on_toggle_perching is not None:
+                self._on_toggle_perching(not self._enable_perching)
+            return True
+
+        if item_id == _MENU_ID_RELOAD_CONFIG:
+            if self._on_reload_config is not None:
+                self._on_reload_config()
+            return True
+
         if item_id == _MENU_ID_SNOOZE_CUSTOM:
             if self._on_snooze_custom is not None:
                 self._on_snooze_custom()
             return True
+
+        size_idx = item_id - _MENU_ID_SIZE_BASE
+        if 0 <= size_idx < len(_SIZE_OPTIONS):
+            if self._on_set_scale is not None:
+                self._on_set_scale(_SIZE_OPTIONS[size_idx][1])
+            return True
+
+        if item_id >= _MENU_ID_MONITOR_BASE and self._monitors:
+            mon_idx = item_id - _MENU_ID_MONITOR_BASE
+            if any(int(getattr(m, "index", -1)) == mon_idx for m in self._monitors):
+                if self._on_select_monitor is not None:
+                    self._on_select_monitor(mon_idx)
+                return True
 
         snooze_idx = item_id - _MENU_ID_SNOOZE_BASE
         if 0 <= snooze_idx < len(self._snooze_presets):
@@ -514,17 +754,36 @@ class LinuxTrayIcon:
     def _build_layout_tuple(
         self, parent_id: int, recursion_depth: int
     ) -> tuple[int, dict[str, GLib.Variant], list[GLib.Variant]]:
-        items_map = {item_id: props for item_id, props in self._menu_items()}
+        top_items = self._menu_items()
+        size_items = self._size_submenu_items()
+        mon_items = self._monitor_submenu_items()
+        submenus: dict[int, list[tuple[int, dict[str, GLib.Variant]]]] = {
+            _MENU_ID_SIZE_MENU: size_items,
+            _MENU_ID_MONITOR_MENU: mon_items,
+        }
+        all_items = dict(top_items)
+        all_items.update(size_items)
+        all_items.update(mon_items)
+
+        def _pack_children(
+            entries: list[tuple[int, dict[str, GLib.Variant]]], depth: int
+        ) -> list[GLib.Variant]:
+            if depth == 0:
+                return []
+            next_depth = depth - 1 if depth > 0 else -1
+            packed: list[GLib.Variant] = []
+            for cid, cprops in entries:
+                grand = _pack_children(submenus.get(cid, []), next_depth) if cid in submenus else []
+                packed.append(GLib.Variant("(ia{sv}av)", (cid, cprops, grand)))
+            return packed
+
         if parent_id == 0:
             root_props = {"children-display": GLib.Variant("s", "submenu")}
-            children: list[GLib.Variant] = []
-            if recursion_depth != 0:
-                for item_id, props in self._menu_items():
-                    children.append(GLib.Variant("(ia{sv}av)", (item_id, props, [])))
-            return (0, root_props, children)
+            return (0, root_props, _pack_children(top_items, recursion_depth))
 
-        props = items_map.get(parent_id, {})
-        return (parent_id, props, [])
+        props = all_items.get(parent_id, {})
+        children = _pack_children(submenus.get(parent_id, []), recursion_depth) if parent_id in submenus else []
+        return (parent_id, props, children)
 
     def _on_sni_get_property(
         self,

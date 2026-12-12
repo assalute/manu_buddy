@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 import random
 
@@ -109,6 +111,35 @@ _POSE_TRANSITIONS: dict[tuple[str, str], tuple[str, bool]] = {
 }
 
 
+def _default_local_hour() -> float:
+    now = datetime.now()
+    return now.hour + now.minute / 60.0
+
+
+def matches_calm_app(app_class: str, calm_apps: Sequence[str]) -> bool:
+    """Return True if ``app_class`` matches any user-configured calm-app token."""
+    normalized = app_class.strip().lower()
+    if normalized.endswith(".exe"):
+        normalized = normalized[:-4]
+    if not normalized or not calm_apps:
+        return False
+
+    segments = [seg for seg in normalized.split(".") if seg]
+    for raw in calm_apps:
+        token = raw.strip().lower()
+        if token.endswith(".exe"):
+            token = token[:-4]
+        if not token:
+            continue
+        if normalized == token:
+            return True
+        if token in segments:
+            return True
+        if normalized.startswith(token + "-") or normalized.startswith(token + "_"):
+            return True
+    return False
+
+
 class CoreEngine:
     """OS-independent simulation engine driving Manu's behavior and physics."""
 
@@ -119,6 +150,7 @@ class CoreEngine:
         config: AppConfig | None = None,
         *,
         seed: int | None = None,
+        local_hour_provider: Callable[[], float] | None = None,
     ) -> None:
         self._geometry = geometry
         if manifest is None:
@@ -130,6 +162,7 @@ class CoreEngine:
 
         self._config = config if config is not None else AppConfig()
         self._rng = random.Random(seed)
+        self._local_hour_provider: Callable[[], float] = local_hour_provider or _default_local_hour
         self._animator = Animator(resolved_manifest, initial_clip="idle_sit")
 
         self._sim_time: float = 0.0
@@ -226,6 +259,21 @@ class CoreEngine:
     def calm_duration(self) -> float:
         return max(0.0, self._sim_time - self._last_desktop_activity_t)
 
+    @property
+    def is_calm_app_active(self) -> bool:
+        if not self._config.floor_only_on_calm_apps or not self._config.calm_apps:
+            return False
+        win = self._active_window
+        if win is None or win.is_minimized:
+            return False
+        return matches_calm_app(win.app_class, self._config.calm_apps)
+
+    @property
+    def can_jump_to_window(self) -> bool:
+        if self.is_calm_app_active:
+            return False
+        return bool(self._perchable_visible_windows(exclude_window_id=self._perched_window_id))
+
     # ------------------------------------------------------------------
     # Reference sprite metrics (consistent across clips for perch checks)
     # ------------------------------------------------------------------
@@ -244,18 +292,193 @@ class CoreEngine:
     # ------------------------------------------------------------------
     # External event handlers
     # ------------------------------------------------------------------
+    @staticmethod
+    def _rects_intersect(a: Rect, b: Rect) -> bool:
+        return (
+            a.x < b.right
+            and a.right > b.x
+            and a.y < b.bottom
+            and a.bottom > b.y
+        )
+
     def update_screen_geometry(self, geometry: ScreenGeometry) -> None:
-        """Update monitor bounds / work area (e.g. on display resize)."""
+        """Update monitor bounds / work area on display resize, DPI change, or monitor switch."""
+        old_screen = self._geometry.screen
         self._geometry = geometry
+        sprite_w, sprite_h = self._ref_sprite_size()
+        min_x, max_x = floor_bounds_x(geometry, sprite_w)
+        switched_monitor = not self._rects_intersect(old_screen, geometry.screen)
+
+        if self._state in (
+            PetState.SNOOZE_EXIT,
+            PetState.SNOOZING,
+            PetState.SNOOZE_RETURN,
+            PetState.DRAGGED,
+        ):
+            if switched_monitor and self._state == PetState.SNOOZING:
+                self._foot_x = max(min_x, min(max_x, geometry.screen.x + geometry.screen.width * 0.5))
+                self._foot_y = self._current_floor_y()
+            return
+
+        if switched_monitor:
+            # Map Manu proportionally onto the newly selected monitor's floor cleanly
+            frac = (
+                (self._foot_x - old_screen.x) / old_screen.width
+                if old_screen.width > 0.0
+                else 0.5
+            )
+            frac = max(0.05, min(0.95, frac))
+            self._foot_x = max(min_x, min(max_x, geometry.screen.x + geometry.screen.width * frac))
+            self._foot_y = self._current_floor_y()
+            self._perched_window_id = None
+            self._jump = None
+            self._jump_target_window_id = None
+            self._pending_landing_window_id = None
+            self._vx = 0.0
+            self._vy = 0.0
+            if self._state != PetState.GAME_HIDDEN:
+                self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.0, 4.0))
+            return
+
+        # Same monitor resized / DPI or taskbar changed
+        if self._perched_window_id is not None:
+            entry = self._find_visible_window(self._perched_window_id)
+            valid_perch = False
+            if entry is not None:
+                win, front_windows = entry
+                if is_window_perchable(win, sprite_w, sprite_h, self._geometry):
+                    segments = find_unoccluded_perch_segments(
+                        win, front_windows, sprite_w, geometry=self._geometry
+                    )
+                    seg = self._segment_containing(segments, self._foot_x) if segments else None
+                    if seg is not None:
+                        self._foot_x = max(seg[0], min(seg[1], self._foot_x))
+                        self._foot_y = win.frame.y
+                        if self._state == PetState.PERCHED_WALK:
+                            self._walk_target_x = max(seg[0], min(seg[1], self._walk_target_x))
+                        valid_perch = True
+            if not valid_perch:
+                self._foot_x = max(min_x, min(max_x, self._foot_x))
+                self._enter_falling(vx=0.0, vy=0.0)
+            return
+
+        self._foot_x = max(min_x, min(max_x, self._foot_x))
+        if self._state == PetState.WALKING:
+            self._walk_target_x = max(min_x, min(max_x, self._walk_target_x))
+        if self._state not in (PetState.JUMPING_UP, PetState.FALLING, PetState.GAME_HIDDEN):
+            self._foot_y = self._current_floor_y()
+
+    def set_enable_perching(self, enabled: bool) -> None:
+        """Toggle window perching at runtime; smoothly hops down if disabled while perched."""
+        enabled = bool(enabled)
+        if enabled == self._config.enable_perching:
+            return
+        self._config = replace(self._config, enable_perching=enabled)
+        if (
+            not enabled
+            and self._perched_window_id is not None
+            and self._state not in (
+                PetState.GAME_HIDDEN,
+                PetState.SNOOZING,
+                PetState.SNOOZE_EXIT,
+                PetState.SNOOZE_RETURN,
+                PetState.DRAGGED,
+                PetState.FALLING,
+                PetState.JUMPING_UP,
+            )
+        ):
+            self._start_jump_to_floor()
+
+    def set_sprite_scale(self, scale: float) -> None:
+        """Update sprite scale multiplier at runtime and keep Manu clamped in bounds."""
+        clamped = max(0.5, min(2.0, float(scale)))
+        if abs(clamped - self._config.sprite_scale) < 1e-4:
+            return
+        self._config = replace(self._config, sprite_scale=clamped)
+        sprite_w, sprite_h = self._ref_sprite_size()
+        if self._perched_window_id is not None:
+            entry = self._find_visible_window(self._perched_window_id)
+            if entry is not None and is_window_perchable(entry[0], sprite_w, sprite_h, self._geometry):
+                lo, hi = perch_bounds_x(entry[0], sprite_w, geometry=self._geometry)
+                self._foot_x = max(lo, min(hi, self._foot_x))
+                return
+            self._enter_falling(vx=0.0, vy=0.0)
+            return
         if self._state not in (
             PetState.SNOOZE_EXIT,
             PetState.SNOOZING,
             PetState.SNOOZE_RETURN,
             PetState.DRAGGED,
         ):
-            sprite_w, _ = self._ref_sprite_size()
-            min_x, max_x = floor_bounds_x(geometry, sprite_w)
+            min_x, max_x = floor_bounds_x(self._geometry, sprite_w)
             self._foot_x = max(min_x, min(max_x, self._foot_x))
+
+    def reload_config(self, new_config: AppConfig) -> None:
+        """Apply a freshly loaded AppConfig without restarting or losing position."""
+        old_perching = self._config.enable_perching
+        old_scale = self._config.sprite_scale
+        self._config = new_config
+        if abs(new_config.sprite_scale - old_scale) >= 1e-4:
+            self._config = replace(self._config, sprite_scale=old_scale)
+            self.set_sprite_scale(new_config.sprite_scale)
+        if old_perching and not new_config.enable_perching:
+            self._config = replace(self._config, enable_perching=True)
+            self.set_enable_perching(False)
+
+    def nap_now(self) -> bool:
+        """Send Manu smoothly into a nap on the floor or current window perch."""
+        if self._state in (
+            PetState.SNOOZING,
+            PetState.GAME_HIDDEN,
+            PetState.DRAGGED,
+            PetState.FALLING,
+            PetState.JUMPING_UP,
+            PetState.SNOOZE_EXIT,
+            PetState.SNOOZE_RETURN,
+            PetState.SLEEPING,
+        ):
+            return False
+        min_s = self._config.sleep_min_seconds
+        max_s = max(min_s, self._config.sleep_max_seconds)
+        self._set_state(PetState.SLEEPING, duration=self._rng.uniform(min_s, max_s))
+        return True
+
+    def jump_to_window_now(self) -> bool:
+        """Immediately jump onto the best visible unoccluded perchable window."""
+        if self._state in (
+            PetState.SNOOZING,
+            PetState.GAME_HIDDEN,
+            PetState.DRAGGED,
+            PetState.FALLING,
+            PetState.JUMPING_UP,
+            PetState.SNOOZE_EXIT,
+            PetState.SNOOZE_RETURN,
+        ):
+            return False
+        if not self._config.enable_perching or self.is_calm_app_active:
+            return False
+        picked = self._pick_jump_target_window(exclude_window_id=self._perched_window_id)
+        if picked is None:
+            return False
+        self._start_jump_to_window(picked[0], segments=picked[1])
+        return True
+
+    def jump_down_now(self) -> bool:
+        """Jump smoothly from the current window perch back down to the floor."""
+        if self._perched_window_id is None:
+            return False
+        if self._state in (
+            PetState.SNOOZING,
+            PetState.GAME_HIDDEN,
+            PetState.DRAGGED,
+            PetState.FALLING,
+            PetState.JUMPING_UP,
+            PetState.SNOOZE_EXIT,
+            PetState.SNOOZE_RETURN,
+        ):
+            return False
+        self._start_jump_to_floor()
+        return True
 
     def _find_visible_window(
         self, window_id: str | None
@@ -370,6 +593,14 @@ class CoreEngine:
                 self._foot_y = curr_win.frame.y
                 if self._state == PetState.PERCHED_WALK:
                     self._walk_target_x = max(min_x, min(max_x, self._walk_target_x + dx))
+                # If the user just focused a configured calm app that Manu is perched on,
+                # gently hop down to the floor so Manu stays out of the way.
+                if (
+                    self.is_calm_app_active
+                    and window is not None
+                    and window.window_id == self._perched_window_id
+                ):
+                    self._start_jump_to_floor()
             else:
                 impulse_x = max(-180.0, min(180.0, dx * 2.0))
                 self._enter_falling(
@@ -606,9 +837,10 @@ class CoreEngine:
             self._glide_to_floor(dt)
             self._tick_sleeping_particles(dt)
             if self._state_elapsed >= self._state_duration:
-                # Always wake up smoothly into SITTING_IDLE (reversing transition_sit_to_sleep)
+                # Always wake up smoothly into SITTING_IDLE / PERCHED_IDLE (reversing transition_sit_to_sleep)
                 self._sleep_cooldown_until = self._sim_time + self._config.sleep_cooldown_seconds
-                self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.5, 5.0))
+                next_idle = PetState.PERCHED_IDLE if self.is_perched else PetState.SITTING_IDLE
+                self._set_state(next_idle, duration=self._rng.uniform(2.5, 5.0))
         elif self._state == PetState.PERCHED_IDLE:
             if self._state_elapsed >= self._state_duration:
                 self._choose_next_perched_state()
@@ -629,10 +861,11 @@ class CoreEngine:
                 else:
                     self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.0, 4.5))
         elif self._state in (PetState.GROOMING, PetState.PLAYFUL_ROLL):
-            # Always settle back to SITTING_IDLE before starting sleep/walk/other poses
+            # Always settle back to SITTING_IDLE / PERCHED_IDLE before starting sleep/walk/other poses
             self._glide_to_floor(dt)
             if self._state_elapsed >= self._state_duration:
-                self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.0, 4.5))
+                next_idle = PetState.PERCHED_IDLE if self.is_perched else PetState.SITTING_IDLE
+                self._set_state(next_idle, duration=self._rng.uniform(2.0, 4.5))
         else:
             # SITTING_IDLE
             self._glide_to_floor(dt)
@@ -1002,9 +1235,44 @@ class CoreEngine:
         weights = [2.0 if (win.window_id == active_id) else 1.0 for win, _ in candidates]
         return self._rng.choices(candidates, weights=weights, k=1)[0]
 
+    def _circadian_multiplier(self, state: PetState) -> float:
+        """Return subtle time-of-day weight multiplier (1.0 when circadian rhythm disabled)."""
+        if not self._config.enable_circadian_rhythm:
+            return 1.0
+        hour = float(self._local_hour_provider()) % 24.0
+        # Morning (07:00-10:00) & evening (18:00-22:00) energetic windows
+        if (7.0 <= hour < 10.0) or (18.0 <= hour < 22.0):
+            if state in (
+                PetState.WALKING,
+                PetState.PERCHED_WALK,
+                PetState.JUMPING_UP,
+                PetState.PLAYFUL_ROLL,
+            ):
+                return 1.25
+            if state == PetState.SLEEPING:
+                return 0.75
+            return 1.0
+        # Late night (22:30-06:30) calm / sleepy window
+        if hour >= 22.5 or hour < 6.5:
+            if state == PetState.SLEEPING:
+                return 1.6
+            if state == PetState.GROOMING:
+                return 1.2
+            if state in (
+                PetState.WALKING,
+                PetState.PERCHED_WALK,
+                PetState.JUMPING_UP,
+                PetState.PLAYFUL_ROLL,
+            ):
+                return 0.6
+            if state == PetState.MEOWING:
+                return 0.5
+        return 1.0
+
     def _floor_state_weights(self, *, exclude_walk: bool = False) -> list[tuple[PetState, float]]:
         calm = self.calm_duration
-        can_jump = self._can_perch_on_any_window()
+        calm_app = self.is_calm_app_active
+        can_jump = self._can_perch_on_any_window() and not calm_app
 
         if calm < _ALERT_WINDOW_S:
             weights: dict[PetState, float] = {
@@ -1036,6 +1304,18 @@ class CoreEngine:
                 PetState.SLEEPING: 14.0,
                 PetState.JUMPING_UP: 18.0 if can_jump else 0.0,
             }
+
+        for st in list(weights.keys()):
+            weights[st] *= self._circadian_multiplier(st)
+
+        if calm_app:
+            weights[PetState.JUMPING_UP] = 0.0
+            weights[PetState.MEOWING] = 0.0
+            weights[PetState.PLAYFUL_ROLL] *= 0.3
+            weights[PetState.WALKING] *= 0.5
+            weights[PetState.SITTING_IDLE] *= 1.4
+            weights[PetState.GROOMING] *= 1.3
+            weights[PetState.SLEEPING] *= 1.4
 
         if exclude_walk:
             weights[PetState.WALKING] = 0.0
@@ -1076,6 +1356,59 @@ class CoreEngine:
         else:
             self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.5, 5.0))
 
+    def _perched_choice_weights(
+        self,
+        *,
+        seg_width: float,
+        has_other_window: bool,
+    ) -> list[tuple[str, float]]:
+        calm = self.calm_duration
+        calm_app = self.is_calm_app_active
+        can_sleep = self._sim_time >= self._sleep_cooldown_until
+
+        if calm > _CALM_THRESHOLD_S:
+            raw: dict[str, float] = {
+                "walk": 16.0 if seg_width > 24.0 else 0.0,
+                "idle": 18.0,
+                "groom": 22.0,
+                "sleep": 26.0 if can_sleep else 0.0,
+                "roll": 8.0 if seg_width >= 40.0 else 0.0,
+                "meow": 3.0,
+                "hop_other": 5.0 if has_other_window else 0.0,
+                "jump_floor": 10.0,
+            }
+        else:
+            raw = {
+                "walk": 32.0 if seg_width > 24.0 else 0.0,
+                "idle": 18.0,
+                "groom": 14.0,
+                "sleep": 10.0 if can_sleep else 0.0,
+                "roll": 10.0 if seg_width >= 40.0 else 0.0,
+                "meow": 6.0,
+                "hop_other": 9.0 if has_other_window else 0.0,
+                "jump_floor": 15.0,
+            }
+
+        state_map = {
+            "walk": PetState.PERCHED_WALK,
+            "idle": PetState.PERCHED_IDLE,
+            "groom": PetState.GROOMING,
+            "sleep": PetState.SLEEPING,
+            "roll": PetState.PLAYFUL_ROLL,
+            "meow": PetState.MEOWING,
+            "hop_other": PetState.JUMPING_UP,
+            "jump_floor": PetState.JUMPING_UP,
+        }
+        for key, st in state_map.items():
+            raw[key] *= self._circadian_multiplier(st)
+
+        if calm_app:
+            raw["meow"] = 0.0
+            raw["hop_other"] = 0.0
+            raw["roll"] *= 0.3
+
+        return [(k, w) for k, w in raw.items() if w > 0.0]
+
     def _choose_next_perched_state(self) -> None:
         entry = self._find_visible_window(self._perched_window_id)
         sprite_w, sprite_h = self._ref_sprite_size()
@@ -1095,27 +1428,38 @@ class CoreEngine:
             self._enter_falling(vx=0.0, vy=0.0, ignore_window_id=win.window_id)
             return
 
-        roll = self._rng.random()
-        if roll < 0.55:
-            min_x, max_x = seg
-            if (max_x - min_x) > 24.0:
-                target_x = self._pick_distant_x(self._foot_x, min_x, max_x, min_delta=32.0)
-                self._walk_target_x = target_x
-                self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
-                self._set_state(PetState.PERCHED_WALK, duration=0.0)
-                return
-        if roll < 0.78:
-            self._set_state(PetState.PERCHED_IDLE, duration=self._rng.uniform(2.5, 5.5))
-            return
-
-        # Occasionally hop directly to another visible perchable window, else jump to floor
+        min_x, max_x = seg
+        seg_width = max_x - min_x
         other = self._pick_jump_target_window(exclude_window_id=win.window_id)
-        if other is not None and self._rng.random() < 0.40:
-            self._start_jump_to_window(other[0], segments=other[1])
-            return
+        weighted = self._perched_choice_weights(
+            seg_width=seg_width,
+            has_other_window=other is not None,
+        )
+        choices = [k for k, _ in weighted]
+        weights = [w for _, w in weighted]
+        chosen = self._rng.choices(choices, weights=weights, k=1)[0]
 
-        # Jump smoothly back down to the floor
-        self._start_jump_to_floor()
+        if chosen == "walk":
+            target_x = self._pick_distant_x(self._foot_x, min_x, max_x, min_delta=32.0)
+            self._walk_target_x = target_x
+            self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
+            self._set_state(PetState.PERCHED_WALK, duration=0.0)
+        elif chosen == "groom":
+            self._set_state(PetState.GROOMING, duration=self._rng.uniform(3.5, 6.5))
+        elif chosen == "sleep":
+            min_s = self._config.sleep_min_seconds
+            max_s = max(min_s, self._config.sleep_max_seconds)
+            self._set_state(PetState.SLEEPING, duration=self._rng.uniform(min_s, max_s))
+        elif chosen == "roll":
+            self._set_state(PetState.PLAYFUL_ROLL, duration=self._rng.uniform(2.5, 4.5))
+        elif chosen == "meow":
+            self._set_state(PetState.MEOWING, duration=1.1, restart_clip=True)
+        elif chosen == "hop_other" and other is not None:
+            self._start_jump_to_window(other[0], segments=other[1])
+        elif chosen == "jump_floor":
+            self._start_jump_to_floor()
+        else:
+            self._set_state(PetState.PERCHED_IDLE, duration=self._rng.uniform(2.5, 5.5))
 
     def _start_floor_walk(self) -> None:
         sprite_w, _ = self._ref_sprite_size()

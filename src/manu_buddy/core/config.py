@@ -26,6 +26,7 @@ DEFAULT_ALWAYS_ALLOW_APPS: tuple[str, ...] = (
 )
 
 DEFAULT_SNOOZE_PRESETS_MINUTES: tuple[int, ...] = (15, 30, 60)
+DEFAULT_CALM_APPS: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -41,6 +42,10 @@ class GameDetectionConfig:
 class AppConfig:
     sprite_scale: float = 1.0
     enable_perching: bool = True
+    monitor_index: int = 0
+    enable_circadian_rhythm: bool = True
+    floor_only_on_calm_apps: bool = True
+    calm_apps: tuple[str, ...] = DEFAULT_CALM_APPS
     snooze_presets_minutes: tuple[int, ...] = DEFAULT_SNOOZE_PRESETS_MINUTES
     irritated_click_threshold: int = 3
     irritated_window_seconds: float = 4.0
@@ -77,6 +82,12 @@ def _as_positive_float(value: Any, default: float, *, allow_zero: bool = False) 
     if allow_zero:
         return result if result >= 0.0 else default
     return result if result > 0.0 else default
+
+
+def _as_non_negative_int(value: Any, default: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return value if value >= 0 else default
 
 
 def _as_positive_int(value: Any, default: int) -> int:
@@ -146,6 +157,14 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
     return AppConfig(
         sprite_scale=_as_positive_float(raw.get("sprite_scale"), defaults.sprite_scale),
         enable_perching=_as_bool(raw.get("enable_perching"), defaults.enable_perching),
+        monitor_index=_as_non_negative_int(raw.get("monitor_index"), defaults.monitor_index),
+        enable_circadian_rhythm=_as_bool(
+            raw.get("enable_circadian_rhythm"), defaults.enable_circadian_rhythm
+        ),
+        floor_only_on_calm_apps=_as_bool(
+            raw.get("floor_only_on_calm_apps"), defaults.floor_only_on_calm_apps
+        ),
+        calm_apps=_as_str_tuple(raw.get("calm_apps"), defaults.calm_apps),
         snooze_presets_minutes=_as_snooze_presets(
             raw.get("snooze_presets_minutes"), defaults.snooze_presets_minutes
         ),
@@ -192,6 +211,20 @@ def render_default_config_toml() -> str:
         "\n"
         "# Allow Manu to jump onto and perch on top of active desktop windows.\n"
         f"enable_perching = {_toml_bool(cfg.enable_perching)}\n"
+        "\n"
+        "# Preferred monitor index (0 = primary monitor; clamped if fewer monitors exist).\n"
+        f"monitor_index = {cfg.monitor_index}\n"
+        "\n"
+        "# Subtle time-of-day energy shifts (more playful morning/evening, calmer late at night).\n"
+        f"enable_circadian_rhythm = {_toml_bool(cfg.enable_circadian_rhythm)}\n"
+        "\n"
+        "# Keep Manu calm and on the floor (no jumping/random meows) when a calm_apps window is active.\n"
+        f"floor_only_on_calm_apps = {_toml_bool(cfg.floor_only_on_calm_apps)}\n"
+        "\n"
+        "# Optional list of app classes/process names where Manu stays calm and floor-only.\n"
+        "# Example for popular voice/video call & media apps:\n"
+        '# calm_apps = ["zoom", "teams", "ms-teams", "discord", "obs", "vlc", "mpv"]\n'
+        f"calm_apps = {_toml_str_list(cfg.calm_apps)}\n"
         "\n"
         "# Quick snooze duration presets (minutes) shown in the right-click and tray menus.\n"
         f"snooze_presets_minutes = [{presets}]\n"
