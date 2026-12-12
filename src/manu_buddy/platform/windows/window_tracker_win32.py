@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import logging
+import os
 from pathlib import Path
 from time import monotonic
 from typing import Any, Callable
@@ -184,9 +185,14 @@ class WindowsWindowTracker:
         self._hooks: list[Any] = []
         self._proc_ref: Any = None
         self._current_hwnd: int = 0
+        self._visible_windows: tuple[WindowSnapshot, ...] = ()
         self._last_location_emit: float = 0.0
-        self._last_emitted: tuple[WindowSnapshot | None, Rect | None] | None = None
+        self._last_emitted: tuple[WindowSnapshot | None, Rect | None, tuple[WindowSnapshot, ...]] | None = None
         self._started = False
+
+    def get_visible_windows(self) -> tuple[WindowSnapshot, ...]:
+        """Return currently visible top-level windows in front-to-back Z-order."""
+        return self._visible_windows
 
     def start(self, on_change: Callable[[WindowSnapshot | None, Rect | None], None]) -> None:
         if self._started:
@@ -228,6 +234,7 @@ class WindowsWindowTracker:
         self._hooks.clear()
         self._proc_ref = None
         self._current_hwnd = 0
+        self._visible_windows = ()
         self._last_emitted = None
 
     def _on_win_event(
@@ -249,10 +256,16 @@ class WindowsWindowTracker:
             return
 
         if event == w32.EVENT_OBJECT_DESTROY:
-            if id_object == w32.OBJID_WINDOW and hwnd_int and hwnd_int == self._current_hwnd:
-                self._current_hwnd = 0
-                fg = w32.user32.GetForegroundWindow()
-                self._inspect_and_emit(fg if int(fg or 0) != hwnd_int else None)
+            if id_object == w32.OBJID_WINDOW and hwnd_int:
+                was_tracked = (
+                    hwnd_int == self._current_hwnd
+                    or any(w.window_id == hex(hwnd_int) for w in self._visible_windows)
+                )
+                if was_tracked:
+                    if hwnd_int == self._current_hwnd:
+                        self._current_hwnd = 0
+                    fg = w32.user32.GetForegroundWindow()
+                    self._inspect_and_emit(fg if int(fg or 0) != hwnd_int else None)
             return
 
         if event == w32.EVENT_OBJECT_LOCATIONCHANGE:
@@ -276,21 +289,100 @@ class WindowsWindowTracker:
             w32.EVENT_SYSTEM_MINIMIZEEND,
         ):
             fg = w32.user32.GetForegroundWindow()
-            if hwnd_int == self._current_hwnd or hwnd_int == int(fg or 0):
-                self._inspect_and_emit(fg)
+            self._inspect_and_emit(fg)
 
     def _inspect_and_emit(self, hwnd: Any) -> None:
         if self._on_change is None:
             return
         snapshot, work_area = self._build_snapshot(hwnd)
-        payload = (snapshot, work_area)
+        visible = self._enumerate_visible_windows(int(hwnd or 0), snapshot)
+        payload = (snapshot, work_area, visible)
         if payload == self._last_emitted:
             return
+        self._visible_windows = visible
         self._last_emitted = payload
         try:
             self._on_change(snapshot, work_area)
         except Exception:
             logger.exception("Error dispatching Windows window snapshot")
+
+    def _enumerate_visible_windows(
+        self,
+        active_hwnd_int: int,
+        active_snapshot: WindowSnapshot | None,
+    ) -> tuple[WindowSnapshot, ...]:
+        """Walk top-level Win32 windows in front-to-back Z-order."""
+        results: list[WindowSnapshot] = []
+        seen_ids: set[str] = set()
+        hwnd = w32.user32.GetTopWindow(None)
+        steps = 0
+        while hwnd and steps < 256:
+            steps += 1
+            hwnd_int = int(hwnd)
+            if hwnd_int == active_hwnd_int and active_snapshot is not None:
+                if active_snapshot.window_id not in seen_ids:
+                    results.append(active_snapshot)
+                    seen_ids.add(active_snapshot.window_id)
+            else:
+                snap = self._build_background_snapshot(hwnd)
+                if snap is not None and snap.window_id not in seen_ids:
+                    results.append(snap)
+                    seen_ids.add(snap.window_id)
+            hwnd = w32.user32.GetWindow(hwnd, w32.GW_HWNDNEXT)
+        return tuple(results)
+
+    def _build_background_snapshot(self, hwnd: Any) -> WindowSnapshot | None:
+        hwnd_int = int(hwnd or 0)
+        if not hwnd_int or not w32.user32.IsWindow(hwnd):
+            return None
+        if not w32.user32.IsWindowVisible(hwnd) or w32.user32.IsIconic(hwnd):
+            return None
+        if bool(w32.user32.GetWindow(hwnd, w32.GW_OWNER)):
+            return None
+
+        pid_val = w32.wintypes.DWORD(0)
+        w32.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_val))
+        pid = int(pid_val.value)
+        if pid == os.getpid():
+            return None
+
+        ex_style = int(w32.user32.GetWindowLongW(hwnd, w32.GWL_EXSTYLE))
+        if (ex_style & w32.WS_EX_TOOLWINDOW) != 0:
+            return None
+
+        cls_buf = ctypes.create_unicode_buffer(256)
+        w32.user32.GetClassNameW(hwnd, cls_buf, 256)
+        class_name = cls_buf.value
+        if class_name.strip().lower() in IGNORED_WINDOW_CLASSES:
+            return None
+
+        if _is_window_cloaked(hwnd):
+            return None
+
+        frame = _get_window_frame(hwnd)
+        if frame is None:
+            return None
+
+        mon_rects = _get_monitor_rects_for_window(hwnd)
+        mon_rect = mon_rects[0] if mon_rects is not None else None
+        is_maximized = bool(w32.user32.IsZoomed(hwnd))
+        is_fullscreen = (
+            is_rect_fullscreen_on_monitor(frame, mon_rect, is_minimized=False)
+            if mon_rect is not None
+            else False
+        )
+
+        return WindowSnapshot(
+            window_id=hex(hwnd_int),
+            title="",
+            app_class=class_name.lower(),
+            pid=0,
+            frame=frame,
+            is_fullscreen=is_fullscreen,
+            is_maximized=is_maximized,
+            is_minimized=False,
+            is_normal=True,
+        )
 
     def _build_snapshot(self, hwnd: Any) -> tuple[WindowSnapshot | None, Rect | None]:
         hwnd_int = int(hwnd or 0)
@@ -305,8 +397,17 @@ class WindowsWindowTracker:
         pid_val = w32.wintypes.DWORD(0)
         w32.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_val))
         pid = int(pid_val.value)
+        if pid == os.getpid():
+            self._current_hwnd = 0
+            return (None, None)
         exe_path = query_process_image_path(pid)
         proc_stem = extract_process_stem(exe_path)
+
+        pid_val = w32.wintypes.DWORD(0)
+        w32.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_val))
+        pid = int(pid_val.value)
+        if pid == os.getpid():
+            return None
 
         ex_style = int(w32.user32.GetWindowLongW(hwnd, w32.GWL_EXSTYLE))
         is_visible = bool(w32.user32.IsWindowVisible(hwnd))

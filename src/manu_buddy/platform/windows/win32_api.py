@@ -126,6 +126,7 @@ PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
 ERROR_ALREADY_EXISTS = 183
 GWL_EXSTYLE = -20
 GWL_STYLE = -16
+GW_HWNDNEXT = 2
 GW_OWNER = 4
 
 # Icons / Tray
@@ -493,6 +494,8 @@ def ensure_win32_bound() -> None:
     user32.GetWindowLongW.restype = wintypes.LONG
     user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
     user32.GetWindow.restype = wintypes.HWND
+    user32.GetTopWindow.argtypes = [wintypes.HWND]
+    user32.GetTopWindow.restype = wintypes.HWND
     user32.GetSystemMetrics.argtypes = [ctypes.c_int]
     user32.GetSystemMetrics.restype = ctypes.c_int
     user32.SystemParametersInfoW.argtypes = [

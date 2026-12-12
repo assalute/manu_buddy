@@ -38,10 +38,31 @@ function formatWorkAreaKey(workArea) {
     ].join(",");
 }
 
+function formatWindowsKey(windows) {
+    if (!windows || !windows.length) {
+        return "";
+    }
+    var parts = [];
+    for (var i = 0; i < windows.length; i++) {
+        var w = windows[i];
+        parts.push([
+            w.window_id,
+            Math.round(w.x),
+            Math.round(w.y),
+            Math.round(w.width),
+            Math.round(w.height),
+            w.is_fullscreen ? 1 : 0,
+            w.is_maximized ? 1 : 0
+        ].join(","));
+    }
+    return parts.join(";");
+}
+
 function buildStateKey(payload) {
     var waKey = formatWorkAreaKey(payload.work_area);
+    var winsKey = formatWindowsKey(payload.windows);
     if (!payload.has_window) {
-        return "none|" + waKey;
+        return "none|" + waKey + "|" + winsKey;
     }
     return [
         "win",
@@ -53,7 +74,8 @@ function buildStateKey(payload) {
         payload.is_fullscreen ? 1 : 0,
         payload.is_minimized ? 1 : 0,
         payload.is_normal ? 1 : 0,
-        waKey
+        waKey,
+        winsKey
     ].join("|");
 }
 
@@ -97,6 +119,72 @@ function isWindowMaximized(win, workArea) {
     );
 }
 
+function isOnCurrentDesktop(win) {
+    try {
+        if (win.onAllDesktops) {
+            return true;
+        }
+        if (workspace.currentDesktop !== undefined && win.desktops && typeof win.desktops.indexOf === "function") {
+            return win.desktops.indexOf(workspace.currentDesktop) !== -1;
+        }
+    } catch (e) {
+        // Fallback when desktop metadata is unavailable
+    }
+    return true;
+}
+
+function collectVisibleWindows(workArea) {
+    var result = [];
+    try {
+        var stack = workspace.stackingOrder;
+        if (!stack || !stack.length) {
+            return result;
+        }
+        // stackingOrder is bottom-to-top; iterate in reverse for front-to-back Z-order
+        for (var i = stack.length - 1; i >= 0 && result.length < 64; i--) {
+            var w = stack[i];
+            if (!w || w.deleted || w.minimized || !w.normalWindow || w.specialWindow) {
+                continue;
+            }
+            if (w.skipTaskbar) {
+                continue;
+            }
+            if (w.opacity !== undefined && Number(w.opacity) <= 0) {
+                continue;
+            }
+            // Exclude Overlay/Notification/OSD layers (>= 5); normal/keep-above windows are <= 4
+            if (w.layer !== undefined && Number(w.layer) >= 5) {
+                continue;
+            }
+            if (!isOnCurrentDesktop(w)) {
+                continue;
+            }
+            var g = w.frameGeometry;
+            if (!g || g.width <= 0 || g.height <= 0) {
+                continue;
+            }
+            var wa = getWorkArea(w) || workArea;
+            var idVal = w.internalId !== undefined ? String(w.internalId) : String(w.windowId || "");
+            result.push({
+                window_id: idVal,
+                app_class: resolveAppClass(w),
+                pid: Number(w.pid) || 0,
+                x: Number(g.x) || 0,
+                y: Number(g.y) || 0,
+                width: Number(g.width) || 0,
+                height: Number(g.height) || 0,
+                is_fullscreen: Boolean(w.fullScreen),
+                is_maximized: isWindowMaximized(w, wa),
+                is_minimized: false,
+                is_normal: true
+            });
+        }
+    } catch (e) {
+        // Never abort emission on transient KWin stackingOrder changes
+    }
+    return result;
+}
+
 function emitWindowState(win, forceImmediate) {
     try {
         var now = Date.now();
@@ -105,11 +193,13 @@ function emitWindowState(win, forceImmediate) {
         }
 
         var workArea = getWorkArea(win);
+        var visibleWindows = collectVisibleWindows(workArea);
         var payload;
         if (!win) {
             payload = {
                 has_window: false,
-                work_area: workArea
+                work_area: workArea,
+                windows: visibleWindows
             };
         } else {
             var g = win.frameGeometry || { x: 0, y: 0, width: 0, height: 0 };
@@ -128,7 +218,8 @@ function emitWindowState(win, forceImmediate) {
                 is_maximized: isWindowMaximized(win, workArea),
                 is_minimized: Boolean(win.minimized),
                 is_normal: Boolean(win.normalWindow),
-                work_area: workArea
+                work_area: workArea,
+                windows: visibleWindows
             };
         }
 
@@ -244,6 +335,26 @@ workspace.windowActivated.connect(function (win) {
 
 if (workspace.screensChanged) {
     workspace.screensChanged.connect(function () {
+        emitWindowState(trackedWindow, true);
+    });
+}
+if (workspace.windowAdded) {
+    workspace.windowAdded.connect(function () {
+        emitWindowState(trackedWindow, true);
+    });
+}
+if (workspace.windowRemoved) {
+    workspace.windowRemoved.connect(function () {
+        emitWindowState(trackedWindow, true);
+    });
+}
+if (workspace.stackingOrderChanged) {
+    workspace.stackingOrderChanged.connect(function () {
+        emitWindowState(trackedWindow, true);
+    });
+}
+if (workspace.currentDesktopChanged) {
+    workspace.currentDesktopChanged.connect(function () {
         emitWindowState(trackedWindow, true);
     });
 }

@@ -11,6 +11,7 @@ import atexit
 import json
 import logging
 import math
+import os
 from pathlib import Path
 from typing import Any, Callable
 
@@ -67,12 +68,10 @@ def _parse_rect(raw: Any) -> Rect | None:
     return Rect(x=x, y=y, width=width, height=height)
 
 
-def parse_window_payload(payload_json: str) -> tuple[WindowSnapshot | None, Rect | None]:
-    """Parse a JSON payload emitted by ``kwin_bridge.js``.
-
-    Returns ``(window_snapshot_or_none, work_area_or_none)``.
-    Raises ``ValueError`` if ``payload_json`` is not valid JSON or not a JSON object.
-    """
+def parse_window_payload_with_windows(
+    payload_json: str,
+) -> tuple[WindowSnapshot | None, Rect | None, tuple[WindowSnapshot, ...]]:
+    """Parse a JSON payload emitted by ``kwin_bridge.js`` including Z-ordered visible windows."""
     if not isinstance(payload_json, str):
         raise ValueError("Payload must be a JSON string")
     try:
@@ -85,8 +84,40 @@ def parse_window_payload(payload_json: str) -> tuple[WindowSnapshot | None, Rect
 
     work_area = _parse_rect(data.get("work_area"))
 
+    visible_windows: list[WindowSnapshot] = []
+    raw_windows = data.get("windows")
+    if isinstance(raw_windows, list):
+        for item in raw_windows:
+            if not isinstance(item, dict):
+                continue
+            w_frame = Rect(
+                x=_finite_float(item.get("x", 0.0)),
+                y=_finite_float(item.get("y", 0.0)),
+                width=max(0.0, _finite_float(item.get("width", 0.0))),
+                height=max(0.0, _finite_float(item.get("height", 0.0))),
+            )
+            if w_frame.width <= 0.0 or w_frame.height <= 0.0:
+                continue
+            try:
+                w_pid = int(item.get("pid", 0) or 0)
+            except (TypeError, ValueError):
+                w_pid = 0
+            visible_windows.append(
+                WindowSnapshot(
+                    window_id=str(item.get("window_id", "")),
+                    title=str(item.get("title", "")),
+                    app_class=str(item.get("app_class", "")),
+                    pid=w_pid,
+                    frame=w_frame,
+                    is_fullscreen=bool(item.get("is_fullscreen", False)),
+                    is_maximized=bool(item.get("is_maximized", False)),
+                    is_minimized=bool(item.get("is_minimized", False)),
+                    is_normal=bool(item.get("is_normal", True)),
+                )
+            )
+
     if not data.get("has_window", False):
-        return None, work_area
+        return None, work_area, tuple(visible_windows)
 
     try:
         pid = int(data.get("pid", 0) or 0)
@@ -111,6 +142,18 @@ def parse_window_payload(payload_json: str) -> tuple[WindowSnapshot | None, Rect
         is_minimized=bool(data.get("is_minimized", False)),
         is_normal=bool(data.get("is_normal", False)),
     )
+    if not visible_windows:
+        visible_windows.append(snapshot)
+    return snapshot, work_area, tuple(visible_windows)
+
+
+def parse_window_payload(payload_json: str) -> tuple[WindowSnapshot | None, Rect | None]:
+    """Parse a JSON payload emitted by ``kwin_bridge.js``.
+
+    Returns ``(window_snapshot_or_none, work_area_or_none)``.
+    Raises ``ValueError`` if ``payload_json`` is not valid JSON or not a JSON object.
+    """
+    snapshot, work_area, _windows = parse_window_payload_with_windows(payload_json)
     return snapshot, work_area
 
 
@@ -142,7 +185,12 @@ class KWinWindowTracker:
         self._on_change: Callable[[WindowSnapshot | None, Rect | None], None] | None = None
         self._last_window: WindowSnapshot | None = None
         self._last_work_area: Rect | None = None
+        self._visible_windows: tuple[WindowSnapshot, ...] = ()
         self._atexit_registered: bool = False
+
+    def get_visible_windows(self) -> tuple[WindowSnapshot, ...]:
+        """Return visible normal windows on the current desktop in front-to-back Z-order."""
+        return self._visible_windows
 
     @property
     def is_script_loaded(self) -> bool:
@@ -183,12 +231,18 @@ class KWinWindowTracker:
     def handle_payload(self, payload_json: str) -> bool:
         """Parse and dispatch a raw JSON payload. Returns True if valid."""
         try:
-            snapshot, work_area = parse_window_payload(payload_json)
+            snapshot, work_area, visible_windows = parse_window_payload_with_windows(payload_json)
         except ValueError as exc:
             logger.warning("Ignoring malformed KWin window payload: %s", exc)
             return False
 
+        own_pid = os.getpid()
+        if snapshot is not None and snapshot.pid == own_pid:
+            snapshot = None
+        visible_windows = tuple(w for w in visible_windows if w.pid != own_pid)
+
         self._last_window = snapshot
+        self._visible_windows = visible_windows
         if work_area is not None:
             self._last_work_area = work_area
 

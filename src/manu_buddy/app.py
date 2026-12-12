@@ -396,7 +396,13 @@ class ManuBuddyApp:
 
         # Evaluate game suppression before updating pet behavior so games hide immediately.
         self._backends.game_detector.update_active_window(window)
-        self._engine.update_window(window, effective_work_area)
+        getter = getattr(self._backends.window_tracker, "get_visible_windows", None)
+        visible_windows = getter() if callable(getter) else None
+        self._engine.update_window(
+            window,
+            effective_work_area,
+            visible_windows=visible_windows,
+        )
         self._apply_frame(self._engine.get_render_frame())
 
     def _on_gaming_changed(self, is_gaming: bool) -> None:

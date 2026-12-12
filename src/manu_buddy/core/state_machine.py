@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 import random
 
@@ -19,7 +20,9 @@ from manu_buddy.core.physics import (
     JumpTrajectory,
     build_jump_trajectory,
     classify_window_move,
+    find_unoccluded_perch_segments,
     floor_bounds_x,
+    is_point_occluded,
     is_window_perchable,
     perch_bounds_x,
     solve_floor_y,
@@ -132,6 +135,7 @@ class CoreEngine:
         self._sim_time: float = 0.0
         self._last_desktop_activity_t: float = 0.0
         self._active_window: WindowSnapshot | None = None
+        self._visible_windows: tuple[WindowSnapshot, ...] = ()
         self._perched_window_id: str | None = None
         self._is_gaming: bool = False
 
@@ -253,12 +257,51 @@ class CoreEngine:
             min_x, max_x = floor_bounds_x(geometry, sprite_w)
             self._foot_x = max(min_x, min(max_x, self._foot_x))
 
+    def _find_visible_window(
+        self, window_id: str | None
+    ) -> tuple[WindowSnapshot, tuple[WindowSnapshot, ...]] | None:
+        if not window_id:
+            return None
+        for idx, win in enumerate(self._visible_windows):
+            if win.window_id == window_id:
+                return win, self._visible_windows[:idx]
+        return None
+
+    def _perchable_visible_windows(
+        self, *, exclude_window_id: str | None = None
+    ) -> list[tuple[WindowSnapshot, list[tuple[float, float]]]]:
+        if not self._config.enable_perching:
+            return []
+        sprite_w, sprite_h = self._ref_sprite_size()
+        result: list[tuple[WindowSnapshot, list[tuple[float, float]]]] = []
+        for idx, win in enumerate(self._visible_windows):
+            if exclude_window_id is not None and win.window_id == exclude_window_id:
+                continue
+            if not is_window_perchable(win, sprite_w, sprite_h, self._geometry):
+                continue
+            segments = find_unoccluded_perch_segments(
+                win, self._visible_windows[:idx], sprite_w, geometry=self._geometry
+            )
+            if segments:
+                result.append((win, segments))
+        return result
+
+    @staticmethod
+    def _segment_containing(
+        segments: Sequence[tuple[float, float]], foot_x: float, tolerance: float = 10.0
+    ) -> tuple[float, float] | None:
+        for lo, hi in segments:
+            if (lo - tolerance) <= foot_x <= (hi + tolerance):
+                return lo, hi
+        return None
+
     def update_window(
         self,
         window: WindowSnapshot | None,
         work_area: Rect | None = None,
+        visible_windows: Sequence[WindowSnapshot] | None = None,
     ) -> None:
-        """Receive active-window & optional work-area updates from WindowTracker."""
+        """Receive active-window, Z-ordered visible windows, & optional work-area updates."""
         if work_area is not None:
             self._geometry = ScreenGeometry(
                 screen=self._geometry.screen,
@@ -266,11 +309,22 @@ class CoreEngine:
                 scale_factor=self._geometry.scale_factor,
             )
 
-        previous = self._active_window
+        previous_active = self._active_window
+        previous_windows = self._visible_windows
         self._active_window = window
 
+        if visible_windows is not None:
+            new_windows = list(visible_windows)
+            if window is not None and all(w.window_id != window.window_id for w in new_windows):
+                new_windows.insert(0, window)
+            self._visible_windows = tuple(new_windows)
+        elif window is not None:
+            self._visible_windows = (window,)
+        else:
+            self._visible_windows = ()
+
         # Track desktop activity whenever the active window switches or moves/resizes
-        if previous != window:
+        if previous_active != window:
             self._last_desktop_activity_t = self._sim_time
 
         # If hidden, snoozing, dragged, or already airborne, do not disturb current state
@@ -285,28 +339,43 @@ class CoreEngine:
         ):
             return
 
-        # Handle perch reactivity when perched on a window
+        # Handle perch reactivity when perched on any visible window
         if self._perched_window_id is not None:
             sprite_w, sprite_h = self._ref_sprite_size()
-            if previous is None or previous.window_id != self._perched_window_id:
+            prev_perched = next(
+                (w for w in previous_windows if w.window_id == self._perched_window_id),
+                None,
+            )
+            curr_entry = self._find_visible_window(self._perched_window_id)
+            if prev_perched is None or curr_entry is None:
                 self._enter_falling(vx=0.0, vy=0.0)
                 return
 
-            action = classify_window_move(previous, window, sprite_w, sprite_h, self._geometry)
-            if action == "ride" and window is not None:
-                dx = window.frame.x - previous.frame.x
-                min_x, max_x = perch_bounds_x(window, sprite_w, geometry=self._geometry)
-                self._foot_x = max(min_x, min(max_x, self._foot_x + dx))
-                self._foot_y = window.frame.y
+            curr_win, front_windows = curr_entry
+            action = classify_window_move(prev_perched, curr_win, sprite_w, sprite_h, self._geometry)
+            dx = curr_win.frame.x - prev_perched.frame.x
+            next_x = self._foot_x + dx
+            occluded = is_point_occluded(next_x, curr_win.frame.y, front_windows)
+
+            if action == "ride" and not occluded:
+                segments = find_unoccluded_perch_segments(
+                    curr_win, front_windows, sprite_w, geometry=self._geometry
+                )
+                seg = self._segment_containing(segments, next_x) if segments else None
+                if seg is not None:
+                    min_x, max_x = seg
+                else:
+                    min_x, max_x = perch_bounds_x(curr_win, sprite_w, geometry=self._geometry)
+                self._foot_x = max(min_x, min(max_x, next_x))
+                self._foot_y = curr_win.frame.y
                 if self._state == PetState.PERCHED_WALK:
                     self._walk_target_x = max(min_x, min(max_x, self._walk_target_x + dx))
             else:
-                dx = (window.frame.x - previous.frame.x) if window is not None else 0.0
                 impulse_x = max(-180.0, min(180.0, dx * 2.0))
                 self._enter_falling(
                     vx=impulse_x,
                     vy=0.0,
-                    ignore_window_id=previous.window_id,
+                    ignore_window_id=prev_perched.window_id,
                 )
 
     def set_gaming(self, gaming: bool) -> None:
@@ -708,17 +777,24 @@ class CoreEngine:
             self._foot_x += direction * step
 
     def _tick_perched_walk(self, dt: float) -> None:
-        window = self._active_window
+        entry = self._find_visible_window(self._perched_window_id)
         sprite_w, sprite_h = self._ref_sprite_size()
-        if (
-            window is None
-            or window.window_id != self._perched_window_id
-            or not is_window_perchable(window, sprite_w, sprite_h, self._geometry)
-        ):
+        if entry is None:
+            self._enter_falling(vx=0.0, vy=0.0)
+            return
+        window, front_windows = entry
+        if not is_window_perchable(window, sprite_w, sprite_h, self._geometry):
             self._enter_falling(vx=0.0, vy=0.0)
             return
 
-        min_x, max_x = perch_bounds_x(window, sprite_w, geometry=self._geometry)
+        segments = find_unoccluded_perch_segments(
+            window, front_windows, sprite_w, geometry=self._geometry
+        )
+        seg = self._segment_containing(segments, self._foot_x) if segments else None
+        if seg is None:
+            self._enter_falling(vx=0.0, vy=0.0, ignore_window_id=window.window_id)
+            return
+        min_x, max_x = seg
         self._walk_target_x = max(min_x, min(max_x, self._walk_target_x))
         self._foot_y = window.frame.y
 
@@ -752,20 +828,23 @@ class CoreEngine:
 
         if target_window_id is not None:
             sprite_w, sprite_h = self._ref_sprite_size()
-            win = self._active_window
-            if (
-                win is not None
-                and win.window_id == target_window_id
-                and is_window_perchable(win, sprite_w, sprite_h, self._geometry)
-            ):
-                min_x, max_x = perch_bounds_x(win, sprite_w, geometry=self._geometry)
-                self._foot_x = max(min_x, min(max_x, self._foot_x))
-                self._foot_y = win.frame.y
-                self._perched_window_id = win.window_id
-                self._set_state(PetState.PERCHED_IDLE, duration=self._rng.uniform(2.5, 5.5))
-            else:
-                # Target window vanished or became unperchable mid-jump
-                self._enter_falling(vx=0.0, vy=0.0)
+            entry = self._find_visible_window(target_window_id)
+            if entry is not None:
+                win, front_windows = entry
+                if is_window_perchable(win, sprite_w, sprite_h, self._geometry):
+                    segments = find_unoccluded_perch_segments(
+                        win, front_windows, sprite_w, geometry=self._geometry
+                    )
+                    seg = self._segment_containing(segments, self._foot_x, tolerance=24.0) if segments else None
+                    if seg is not None:
+                        min_x, max_x = seg
+                        self._foot_x = max(min_x, min(max_x, self._foot_x))
+                        self._foot_y = win.frame.y
+                        self._perched_window_id = win.window_id
+                        self._set_state(PetState.PERCHED_IDLE, duration=self._rng.uniform(2.5, 5.5))
+                        return
+            # Target window vanished, became unperchable, or got occluded mid-jump
+            self._enter_falling(vx=0.0, vy=0.0)
         else:
             self._foot_y = self._current_floor_y()
             self._enter_landing(window_id=None)
@@ -788,13 +867,6 @@ class CoreEngine:
     def _tick_falling(self, dt: float) -> None:
         sprite_w, sprite_h = self._ref_sprite_size()
         floor_y = self._current_floor_y()
-        landing_window = self._active_window
-        if (
-            landing_window is not None
-            and self._fall_ignore_window_id is not None
-            and landing_window.window_id == self._fall_ignore_window_id
-        ):
-            landing_window = None
 
         remaining = dt
         while remaining > 0.0 or dt == 0.0:
@@ -806,11 +878,13 @@ class CoreEngine:
                 self._vy,
                 step_dt,
                 floor_y,
-                landing_window,
+                self._active_window,
                 sprite_w,
                 sprite_h,
                 self._geometry,
                 enable_perching=self._config.enable_perching,
+                candidate_windows=self._visible_windows,
+                ignore_window_id=self._fall_ignore_window_id,
             )
             self._foot_x = res.x
             self._foot_y = res.y
@@ -840,17 +914,18 @@ class CoreEngine:
             return
         if self._pending_landing_window_id is not None:
             sprite_w, sprite_h = self._ref_sprite_size()
-            win = self._active_window
-            if (
-                win is not None
-                and win.window_id == self._pending_landing_window_id
-                and is_window_perchable(win, sprite_w, sprite_h, self._geometry)
-            ):
-                self._perched_window_id = win.window_id
-                self._foot_y = win.frame.y
-                self._pending_landing_window_id = None
-                self._set_state(PetState.PERCHED_IDLE, duration=self._rng.uniform(2.5, 5.0))
-                return
+            entry = self._find_visible_window(self._pending_landing_window_id)
+            if entry is not None:
+                win, front_windows = entry
+                if (
+                    is_window_perchable(win, sprite_w, sprite_h, self._geometry)
+                    and not is_point_occluded(self._foot_x, win.frame.y, front_windows)
+                ):
+                    self._perched_window_id = win.window_id
+                    self._foot_y = win.frame.y
+                    self._pending_landing_window_id = None
+                    self._set_state(PetState.PERCHED_IDLE, duration=self._rng.uniform(2.5, 5.0))
+                    return
             self._pending_landing_window_id = None
             self._enter_falling(vx=0.0, vy=0.0)
             return
@@ -914,15 +989,22 @@ class CoreEngine:
     # ------------------------------------------------------------------
     # Autonomous decision policy
     # ------------------------------------------------------------------
-    def _can_perch_on_active_window(self) -> bool:
-        if not self._config.enable_perching:
-            return False
-        sprite_w, sprite_h = self._ref_sprite_size()
-        return is_window_perchable(self._active_window, sprite_w, sprite_h, self._geometry)
+    def _can_perch_on_any_window(self) -> bool:
+        return bool(self._perchable_visible_windows())
+
+    def _pick_jump_target_window(
+        self, *, exclude_window_id: str | None = None
+    ) -> tuple[WindowSnapshot, list[tuple[float, float]]] | None:
+        candidates = self._perchable_visible_windows(exclude_window_id=exclude_window_id)
+        if not candidates:
+            return None
+        active_id = self._active_window.window_id if self._active_window is not None else None
+        weights = [2.0 if (win.window_id == active_id) else 1.0 for win, _ in candidates]
+        return self._rng.choices(candidates, weights=weights, k=1)[0]
 
     def _floor_state_weights(self, *, exclude_walk: bool = False) -> list[tuple[PetState, float]]:
         calm = self.calm_duration
-        can_jump = self._can_perch_on_active_window()
+        can_jump = self._can_perch_on_any_window()
 
         if calm < _ALERT_WINDOW_S:
             weights: dict[PetState, float] = {
@@ -973,8 +1055,12 @@ class CoreEngine:
 
         if chosen == PetState.WALKING:
             self._start_floor_walk()
-        elif chosen == PetState.JUMPING_UP and self._active_window is not None:
-            self._start_jump_to_window(self._active_window)
+        elif chosen == PetState.JUMPING_UP:
+            picked = self._pick_jump_target_window()
+            if picked is not None:
+                self._start_jump_to_window(picked[0], segments=picked[1])
+            else:
+                self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.5, 6.0))
         elif chosen == PetState.SITTING_IDLE:
             self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.5, 6.0))
         elif chosen == PetState.GROOMING:
@@ -991,19 +1077,27 @@ class CoreEngine:
             self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.5, 5.0))
 
     def _choose_next_perched_state(self) -> None:
-        win = self._active_window
+        entry = self._find_visible_window(self._perched_window_id)
         sprite_w, sprite_h = self._ref_sprite_size()
-        if (
-            win is None
-            or win.window_id != self._perched_window_id
-            or not is_window_perchable(win, sprite_w, sprite_h, self._geometry)
-        ):
+        if entry is None:
             self._enter_falling(vx=0.0, vy=0.0)
+            return
+        win, front_windows = entry
+        if not is_window_perchable(win, sprite_w, sprite_h, self._geometry):
+            self._enter_falling(vx=0.0, vy=0.0)
+            return
+
+        segments = find_unoccluded_perch_segments(
+            win, front_windows, sprite_w, geometry=self._geometry
+        )
+        seg = self._segment_containing(segments, self._foot_x) if segments else None
+        if seg is None:
+            self._enter_falling(vx=0.0, vy=0.0, ignore_window_id=win.window_id)
             return
 
         roll = self._rng.random()
         if roll < 0.55:
-            min_x, max_x = perch_bounds_x(win, sprite_w, geometry=self._geometry)
+            min_x, max_x = seg
             if (max_x - min_x) > 24.0:
                 target_x = self._pick_distant_x(self._foot_x, min_x, max_x, min_delta=32.0)
                 self._walk_target_x = target_x
@@ -1012,6 +1106,12 @@ class CoreEngine:
                 return
         if roll < 0.78:
             self._set_state(PetState.PERCHED_IDLE, duration=self._rng.uniform(2.5, 5.5))
+            return
+
+        # Occasionally hop directly to another visible perchable window, else jump to floor
+        other = self._pick_jump_target_window(exclude_window_id=win.window_id)
+        if other is not None and self._rng.random() < 0.40:
+            self._start_jump_to_window(other[0], segments=other[1])
             return
 
         # Jump smoothly back down to the floor
@@ -1025,9 +1125,18 @@ class CoreEngine:
         self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
         self._set_state(PetState.WALKING, duration=0.0)
 
-    def _start_jump_to_window(self, window: WindowSnapshot) -> None:
+    def _start_jump_to_window(
+        self,
+        window: WindowSnapshot,
+        *,
+        segments: Sequence[tuple[float, float]] | None = None,
+    ) -> None:
         sprite_w, sprite_h = self._ref_sprite_size()
-        min_x, max_x = perch_bounds_x(window, sprite_w, geometry=self._geometry)
+        if segments:
+            seg = max(segments, key=lambda s: s[1] - s[0])
+            min_x, max_x = seg
+        else:
+            min_x, max_x = perch_bounds_x(window, sprite_w, geometry=self._geometry)
         # Prefer a diagonal jump arc rather than launching straight vertically
         target_x = self._pick_distant_x(self._foot_x, min_x, max_x, min_delta=120.0)
         self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import math
 from typing import Literal
@@ -246,6 +247,70 @@ def build_jump_trajectory(
     )
 
 
+def is_point_occluded(
+    x: float,
+    y: float,
+    front_windows: Sequence[WindowSnapshot],
+    *,
+    y_tolerance: float = 2.0,
+) -> bool:
+    """Return True if any non-minimized window in ``front_windows`` covers ``(x, y)``."""
+    for front in front_windows:
+        if front.is_minimized or front.frame.width <= 0.0 or front.frame.height <= 0.0:
+            continue
+        if (
+            front.frame.x <= x <= front.frame.right
+            and (front.frame.y - y_tolerance) <= y <= front.frame.bottom
+        ):
+            return True
+    return False
+
+
+def find_unoccluded_perch_segments(
+    window: WindowSnapshot,
+    front_windows: Sequence[WindowSnapshot],
+    sprite_width: float,
+    *,
+    geometry: ScreenGeometry | None = None,
+    edge_margin: float = 8.0,
+) -> list[tuple[float, float]]:
+    """Return visible ``(min_foot_x, max_foot_x)`` segments on ``window``'s top edge."""
+    min_x, max_x = perch_bounds_x(window, sprite_width, geometry=geometry, edge_margin=edge_margin)
+    if max_x < min_x:
+        return []
+
+    segments: list[tuple[float, float]] = [(min_x, max_x)]
+    top_y = window.frame.y
+    half_foot = sprite_width * 0.25
+
+    for front in front_windows:
+        if (
+            front.window_id == window.window_id
+            or front.is_minimized
+            or front.frame.width <= 0.0
+            or front.frame.height <= 0.0
+        ):
+            continue
+        if not ((front.frame.y - 4.0) <= top_y <= (front.frame.bottom + 4.0)):
+            continue
+        cut_lo = front.frame.x - half_foot
+        cut_hi = front.frame.right + half_foot
+        next_segments: list[tuple[float, float]] = []
+        for seg_lo, seg_hi in segments:
+            if cut_hi <= seg_lo or cut_lo >= seg_hi:
+                next_segments.append((seg_lo, seg_hi))
+                continue
+            if cut_lo > seg_lo:
+                next_segments.append((seg_lo, cut_lo))
+            if cut_hi < seg_hi:
+                next_segments.append((cut_hi, seg_hi))
+        segments = next_segments
+        if not segments:
+            break
+
+    return segments
+
+
 def find_landing_surface(
     foot_x: float,
     prev_foot_y: float,
@@ -257,28 +322,51 @@ def find_landing_surface(
     *,
     geometry: ScreenGeometry | None = None,
     enable_perching: bool = True,
+    candidate_windows: Sequence[WindowSnapshot] | None = None,
+    ignore_window_id: str | None = None,
 ) -> LandingSurface | None:
-    """Detect whether descending feet hit an active window top edge or the floor."""
+    """Detect whether descending feet hit any visible unoccluded window top edge or the floor."""
     if next_foot_y < prev_foot_y:
         # Moving upward; cannot land on a downward surface yet.
         return None
 
-    if (
-        enable_perching
-        and active_window is not None
-        and is_window_perchable(active_window, sprite_width, sprite_height, geometry)
-    ):
-        top_y = active_window.frame.y
+    if enable_perching:
+        if candidate_windows is not None:
+            windows: Sequence[WindowSnapshot] = candidate_windows
+        elif active_window is not None:
+            windows = (active_window,)
+        else:
+            windows = ()
+
+        best_surface: LandingSurface | None = None
         half_foot = sprite_width * 0.25
-        over_window = (
-            (active_window.frame.x + half_foot) <= foot_x <= (active_window.frame.right - half_foot)
-            or (
-                active_window.frame.x <= foot_x <= active_window.frame.right
-                and active_window.frame.width < sprite_width
+
+        for idx, win in enumerate(windows):
+            if ignore_window_id is not None and win.window_id == ignore_window_id:
+                continue
+            if not is_window_perchable(win, sprite_width, sprite_height, geometry):
+                continue
+
+            top_y = win.frame.y
+            over_window = (
+                (win.frame.x + half_foot) <= foot_x <= (win.frame.right - half_foot)
+                or (win.frame.x <= foot_x <= win.frame.right and win.frame.width < sprite_width)
             )
-        )
-        if over_window and prev_foot_y <= top_y + LANDING_TOP_TOLERANCE_PX and next_foot_y >= top_y:
-            return LandingSurface(y=top_y, kind="window", window_id=active_window.window_id)
+            if not (
+                over_window
+                and prev_foot_y <= top_y + LANDING_TOP_TOLERANCE_PX
+                and next_foot_y >= top_y
+            ):
+                continue
+
+            if idx > 0 and is_point_occluded(foot_x, top_y, windows[:idx]):
+                continue
+
+            if best_surface is None or top_y < best_surface.y:
+                best_surface = LandingSurface(y=top_y, kind="window", window_id=win.window_id)
+
+        if best_surface is not None and best_surface.y <= floor_y:
+            return best_surface
 
     if next_foot_y >= floor_y:
         return LandingSurface(y=floor_y, kind="floor", window_id=None)
@@ -301,6 +389,8 @@ def step_fall(
     enable_perching: bool = True,
     gravity: float = DEFAULT_GRAVITY,
     max_fall_speed: float = MAX_FALL_SPEED,
+    candidate_windows: Sequence[WindowSnapshot] | None = None,
+    ignore_window_id: str | None = None,
 ) -> FallStepResult:
     """Advance gravity falling by `dt` seconds and detect landing surface."""
     dt = max(0.0, dt)
@@ -315,6 +405,8 @@ def step_fall(
             sprite_height,
             geometry=geometry,
             enable_perching=enable_perching,
+            candidate_windows=candidate_windows,
+            ignore_window_id=ignore_window_id,
         )
         if surface is not None:
             return FallStepResult(x=foot_x, y=surface.y, vx=0.0, vy=0.0, landed=surface)
@@ -345,6 +437,8 @@ def step_fall(
         sprite_height,
         geometry=geometry,
         enable_perching=enable_perching,
+        candidate_windows=candidate_windows,
+        ignore_window_id=ignore_window_id,
     )
     if surface is not None:
         return FallStepResult(x=next_x, y=surface.y, vx=0.0, vy=0.0, landed=surface)
