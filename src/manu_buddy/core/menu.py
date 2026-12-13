@@ -22,10 +22,20 @@ SIZE_OPTIONS: tuple[tuple[str, float], ...] = (
     ("Large (125%)", 1.25),
 )
 
+TRICK_OPTIONS: tuple[tuple[str, str], ...] = (
+    ("stretch", "Big Stretch"),
+    ("yawn", "Sleepy Yawn"),
+    ("run", "Zoomies!"),
+    ("playful_roll", "Playful Roll"),
+    ("meow", "Meow"),
+    ("groom", "Groom"),
+)
+
 
 class MenuActionKind(Enum):
     WAKE = "wake"
     NAP_NOW = "nap_now"
+    DO_TRICK = "do_trick"
     JUMP_TO_WINDOW = "jump_to_window"
     JUMP_DOWN = "jump_down"
     TOGGLE_PERCHING = "toggle_perching"
@@ -126,6 +136,25 @@ def build_menu(state: MenuState, *, surface: MenuSurface = "overlay") -> tuple[M
             action=MenuAction(MenuActionKind.NAP_NOW),
             enabled=not state.is_snoozing,
             section="Actions",
+        )
+    )
+    trick_children = tuple(
+        MenuItem(
+            id=alloc(),
+            label=label,
+            action=MenuAction(MenuActionKind.DO_TRICK, trick_id),
+            enabled=not state.is_snoozing,
+            section="Do Trick",
+        )
+        for trick_id, label in TRICK_OPTIONS
+    )
+    items.append(
+        MenuItem(
+            id=alloc(),
+            label="Do Trick",
+            enabled=not state.is_snoozing,
+            children=trick_children,
+            section="Do Trick",
         )
     )
     if state.is_perched:

@@ -79,8 +79,8 @@ class TestCoreEngineDeterminismAndFps(unittest.TestCase):
             f2 = e2.tick(0.05)
             self.assertEqual(f1, f2)
 
-    def test_target_fps_bands_for_all_18_states(self) -> None:
-        self.assertEqual(len(PetState), 18)
+    def test_target_fps_bands_for_all_states(self) -> None:
+        self.assertEqual(len(PetState), 21)
         self.assertEqual(set(STATE_TARGET_FPS.keys()), set(PetState))
 
         hidden_states = {PetState.SNOOZING, PetState.GAME_HIDDEN}
@@ -93,12 +93,15 @@ class TestCoreEngineDeterminismAndFps(unittest.TestCase):
         }
         reaction_states = {
             PetState.MEOWING,
+            PetState.STRETCHING,
+            PetState.YAWNING,
             PetState.REACT_HAPPY,
             PetState.REACT_IRRITATED,
         }
         motion_states = {
             PetState.WALKING,
             PetState.PERCHED_WALK,
+            PetState.RUNNING,
             PetState.JUMPING_UP,
             PetState.DRAGGED,
             PetState.FALLING,
@@ -156,7 +159,7 @@ class TestAutonomousBehaviorAndPerching(unittest.TestCase):
 
     def test_autonomous_jump_perch_and_roam_on_window(self) -> None:
         geom = _make_geometry()
-        engine = CoreEngine(geom, seed=42)
+        engine = CoreEngine(geom, seed=42, local_hour_provider=lambda: 14.0)
         win = _make_window(window_id="win-perch", x=420.0, y=460.0, width=900.0, height=450.0)
         engine.update_window(win)
 
@@ -258,7 +261,7 @@ class TestAutonomousBehaviorAndPerching(unittest.TestCase):
 
     def test_autonomous_floor_states_and_zzz_particles(self) -> None:
         geom = _make_geometry()
-        engine = CoreEngine(geom, seed=5)
+        engine = CoreEngine(geom, seed=5, local_hour_provider=lambda: 14.0)
         seen_states: set[PetState] = set()
         saw_zzz = False
 
@@ -464,7 +467,7 @@ class TestClickMoodDragSnoozeAndGaming(unittest.TestCase):
 
     def test_all_18_pet_states_visited_via_public_api(self) -> None:
         geom = _make_geometry()
-        engine = CoreEngine(geom, seed=5)
+        engine = CoreEngine(geom, seed=5, local_hour_provider=lambda: 14.0)
         visited: set[PetState] = set()
 
         def record() -> None:
@@ -500,6 +503,11 @@ class TestClickMoodDragSnoozeAndGaming(unittest.TestCase):
         # Click reactions (REACT_HAPPY, REACT_IRRITATED)
         engine.update_window(None)
         _step_until(engine, lambda: engine.state == PetState.SITTING_IDLE)
+        for trick_name in ("stretch", "yawn", "run"):
+            self.assertTrue(engine.do_trick(trick_name))
+            visited.add(engine.tick(0.05).state)
+        engine.on_click(engine.foot_x, engine.foot_y - 40.0)
+        visited.add(engine.tick(0.05).state)
         for _ in range(3):
             engine.on_click(engine.foot_x, engine.foot_y - 40.0)
             visited.add(engine.tick(0.05).state)
@@ -759,6 +767,141 @@ class TestClickMoodDragSnoozeAndGaming(unittest.TestCase):
                 break
         else:
             self.fail("transition_sit_to_sleep did not complete into sleep clip")
+
+    def test_do_trick_stretch_yawn_and_pose_transitions(self) -> None:
+        from manu_buddy.core.animator import ClipSpec, SpriteManifest, default_manifest
+
+        geom = _make_geometry()
+        base = default_manifest()
+        clips = dict(base.clips)
+        clips["transition_stand_to_sit"] = ClipSpec(
+            name="transition_stand_to_sit",
+            frames=tuple(f"transition_stand_to_sit/frame_{i:02d}.png" for i in range(1, 7)),
+            fps=14.0,
+            loop=False,
+            directional=True,
+            canvas_width=168,
+            canvas_height=130,
+            anchor_x=84.0,
+            anchor_y=130.0,
+        )
+        manifest = SpriteManifest(
+            version=base.version,
+            base_height_px=base.base_height_px,
+            clips=clips,
+            fallbacks=base.fallbacks,
+        )
+        engine = CoreEngine(geom, manifest=manifest, seed=7)
+
+        # Stretch from SITTING_IDLE starts directly into stretch (no walk-frame transition jerk),
+        # matches idle_sit's forward-left orientation, and lingers in the deep stretch (> 2.5s)
+        self.assertTrue(engine.do_trick("stretch"))
+        self.assertEqual(engine.state, PetState.STRETCHING)
+        self.assertEqual(engine.facing, Facing.LEFT)
+        self.assertEqual(engine.get_render_frame().clip_name, "stretch")
+
+        elapsed = 0.0
+        down_frames_seen = 0
+        for _ in range(120):
+            f = engine.tick(0.05)
+            elapsed += 0.05
+            if f.clip_name == "stretch" and f.frame_index in (5, 6, 7):
+                down_frames_seen += 1
+            if engine.state == PetState.SITTING_IDLE:
+                break
+        self.assertEqual(engine.state, PetState.SITTING_IDLE)
+        self.assertGreater(elapsed, 2.5)
+        self.assertGreaterEqual(down_frames_seen, 20)
+
+        # Stretching while already walking RIGHT preserves RIGHT facing
+        engine._facing = Facing.RIGHT
+        engine._set_state(PetState.WALKING, duration=0.0)
+        self.assertTrue(engine.do_trick("stretch"))
+        self.assertEqual(engine.facing, Facing.RIGHT)
+        self.assertEqual(engine.get_render_frame().clip_name, "stretch")
+
+        # Yawn from SITTING_IDLE stays in sit family (no stand_to_sit transition) and returns to SITTING_IDLE
+        engine._set_state(PetState.SITTING_IDLE, duration=3.0)
+        self.assertTrue(engine.do_trick("yawn"))
+        self.assertEqual(engine.state, PetState.YAWNING)
+        self.assertEqual(engine.get_render_frame().clip_name, "yawn")
+        self.assertTrue(_step_until(engine, lambda: engine.state == PetState.SITTING_IDLE, max_steps=60))
+
+        # Unknown trick returns False; blocked while hidden for game
+        self.assertFalse(engine.do_trick("backflip"))
+        engine.set_gaming(True)
+        self.assertFalse(engine.do_trick("stretch"))
+
+    def test_zoomies_hops_window_to_window_when_windows_present(self) -> None:
+        geom = _make_geometry()
+        engine = CoreEngine(geom, seed=42)
+        win_a = _make_window(window_id="win-a", x=220.0, y=520.0, width=600.0)
+        win_b = _make_window(window_id="win-b", x=1020.0, y=460.0, width=620.0)
+        engine.update_window(win_a, visible_windows=(win_a, win_b))
+
+        self.assertTrue(engine.do_trick("run"))
+        self.assertEqual(engine.state, PetState.RUNNING)
+
+        seen_states: set[PetState] = set()
+        perched_windows: list[str] = []
+        for _ in range(600):
+            f = engine.tick(0.04)
+            seen_states.add(f.state)
+            wid = engine.perched_window_id
+            if wid is not None and (not perched_windows or perched_windows[-1] != wid):
+                perched_windows.append(wid)
+            if len(set(perched_windows)) >= 2 and f.state == PetState.PERCHED_IDLE:
+                break
+
+        self.assertIn(PetState.RUNNING, seen_states)
+        self.assertIn(PetState.JUMPING_UP, seen_states)
+        self.assertGreaterEqual(
+            len(set(perched_windows)),
+            2,
+            f"Expected zoomies to hop across >= 2 windows, visited: {perched_windows}",
+        )
+
+    def test_zoomies_floor_only_and_calm_app_suppression(self) -> None:
+        geom = _make_geometry()
+        cfg = AppConfig(enable_perching=False)
+        engine = CoreEngine(geom, config=cfg, seed=19)
+        win_a = _make_window(window_id="win-a", x=300.0, y=500.0, width=700.0)
+        engine.update_window(win_a)
+
+        self.assertTrue(engine.do_trick("run"))
+        self.assertEqual(engine.state, PetState.RUNNING)
+        start_x = engine.foot_x
+        engine.tick(0.25)
+        self.assertGreaterEqual(abs(engine.foot_x - start_x), 180.0)
+        seen_states: set[PetState] = set()
+        for _ in range(450):
+            f = engine.tick(0.05)
+            seen_states.add(f.state)
+            self.assertIsNone(engine.perched_window_id)
+        self.assertNotIn(PetState.JUMPING_UP, seen_states)
+
+        # Calm app suppresses autonomous RUNNING and boosts YAWNING weight
+        calm_cfg = AppConfig(calm_apps=("zoom",), floor_only_on_calm_apps=True)
+        calm_eng = CoreEngine(geom, config=calm_cfg, seed=5, local_hour_provider=lambda: 23.5)
+        zoom_win = WindowSnapshot(
+            window_id="z1",
+            title="Meeting",
+            app_class="zoom",
+            pid=99,
+            frame=Rect(200.0, 300.0, 800.0, 600.0),
+            is_fullscreen=False,
+            is_maximized=False,
+            is_minimized=False,
+            is_normal=True,
+        )
+        calm_eng.update_window(zoom_win)
+        w_calm = dict(calm_eng._floor_state_weights())
+        self.assertNotIn(PetState.RUNNING, w_calm)
+        self.assertIn(PetState.YAWNING, w_calm)
+
+        day_eng = CoreEngine(geom, seed=5, local_hour_provider=lambda: 14.0)
+        w_day = dict(day_eng._floor_state_weights())
+        self.assertGreater(w_calm[PetState.YAWNING], w_day[PetState.YAWNING])
 
 
 if __name__ == "__main__":

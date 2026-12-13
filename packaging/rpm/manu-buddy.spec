@@ -2,7 +2,7 @@
 %global py_name manu_buddy
 
 Name:           %{pkg_name}
-Version:        %{?pkg_version}%{!?pkg_version:0.3.0}
+Version:        %{?pkg_version}%{!?pkg_version:0.4.0}
 Release:        1%{?dist}
 Summary:        Lightweight living desktop pet featuring Manu the cat
 
@@ -83,6 +83,9 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import manu_buddy.core.
 %{_datadir}/icons/hicolor/*/apps/manu-buddy.png
 
 %changelog
+* Sun Dec 13 2026 assalute <assalute@users.noreply.github.com> - 0.4.0-1
+- Add 12-frame Big Stretch (with deep down-stretch linger), Sleepy Yawn, and Zoomies gallop actions, multi-leg window-hopping Zoomies, Do Trick menu across Linux/Windows, and Antigravity CLI manu-sprites skill
+
 * Sun Dec 13 2026 assalute <assalute@users.noreply.github.com> - 0.3.0-1
 - Upgrade sprite pipeline to Manifest v2 with sprite-pack discovery, live hot-reload, scale-aware pixel-art filtering, overhang anchor positioning, typed core event/cue bus, AnimationGraph, declarative cross-platform menus, and config.toml auto-save
 

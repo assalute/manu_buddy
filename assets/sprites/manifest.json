@@ -231,6 +231,89 @@
         ]
       }
     },
+    "stretch": {
+      "frames": [
+        "stretch/frame_01.png",
+        "stretch/frame_02.png",
+        "stretch/frame_03.png",
+        "stretch/frame_04.png",
+        "stretch/frame_05.png",
+        "stretch/frame_06.png",
+        "stretch/frame_07.png",
+        "stretch/frame_08.png",
+        "stretch/frame_09.png",
+        "stretch/frame_10.png",
+        "stretch/frame_11.png",
+        "stretch/frame_12.png"
+      ],
+      "fps": 10,
+      "loop": false,
+      "directional": true,
+      "canvas_width": 174,
+      "canvas_height": 152,
+      "anchor_x": 80,
+      "anchor_y": 152,
+      "frame_durations": [
+        0.12,
+        0.12,
+        0.13,
+        0.14,
+        0.18,
+        0.55,
+        0.65,
+        0.3,
+        0.16,
+        0.26,
+        0.14,
+        0.15
+      ]
+    },
+    "yawn": {
+      "frames": [
+        "yawn/frame_01.png",
+        "yawn/frame_02.png",
+        "yawn/frame_03.png",
+        "yawn/frame_04.png",
+        "yawn/frame_05.png",
+        "yawn/frame_06.png",
+        "yawn/frame_07.png",
+        "yawn/frame_08.png",
+        "yawn/frame_09.png",
+        "yawn/frame_10.png",
+        "yawn/frame_11.png",
+        "yawn/frame_12.png"
+      ],
+      "fps": 10,
+      "loop": false,
+      "directional": false,
+      "canvas_width": 130,
+      "canvas_height": 132,
+      "anchor_x": 55,
+      "anchor_y": 132
+    },
+    "run": {
+      "frames": [
+        "run/frame_01.png",
+        "run/frame_02.png",
+        "run/frame_03.png",
+        "run/frame_04.png",
+        "run/frame_05.png",
+        "run/frame_06.png",
+        "run/frame_07.png",
+        "run/frame_08.png",
+        "run/frame_09.png",
+        "run/frame_10.png",
+        "run/frame_11.png",
+        "run/frame_12.png"
+      ],
+      "fps": 18,
+      "loop": true,
+      "directional": true,
+      "canvas_width": 154,
+      "canvas_height": 112,
+      "anchor_x": 82,
+      "anchor_y": 112
+    },
     "transition_stand_to_sit": {
       "frames": [
         "transition_stand_to_sit/frame_01.png",
@@ -290,6 +373,9 @@
     "react_irritated": "idle_sit",
     "dragged": "playful_roll",
     "fall": "walk",
-    "land": "idle_sit"
+    "land": "idle_sit",
+    "stretch": "idle_sit",
+    "yawn": "idle_sit",
+    "run": "walk"
   }
 }

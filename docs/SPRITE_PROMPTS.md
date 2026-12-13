@@ -379,3 +379,69 @@ CRITICAL RULES:
 - NO ground shadows, NO grid lines, NO borders, NO text, NO floating particles or Z's.
 - Frame 12 MUST loop seamlessly back into Frame 1.
 ```
+
+---
+
+# Part 3: Bonus Action Sheets (Antigravity CLI / Nano Banana — 12-Frame 2×6 Grids)
+
+In **Antigravity CLI**, generate and visually QA new Manu sprite sheets directly via the built-in `image-generator` subagent (powered by Nano Banana) using the workspace skill `.agents/skills/manu-sprites/SKILL.md`. All three sheets below use a **16:9 landscape, 2-row × 6-column (12-frame)** grid on solid `#00FF00` chroma green.
+
+## 1. Big Cat Stretch: `stretching_new.jpeg` (12 Frames, 2 Rows × 6 Columns)
+- **Reference image:** `generated_sprite_templates/walking_new.jpeg`
+- **Slicer settings:** `fps=10`, `loop=False`, `directional=True`, `scale_mode="match_walk_width"`, `valign="bottom"`, `halign="centroid"`
+
+```text
+Create a 12-frame 2D pixel-art sprite sheet animation of this exact cat doing a classic big cat stretch, arranged in a clean 2-row by 6-column grid (Row 1 = Frames 1 to 6 left-to-right, Row 2 = Frames 7 to 12 left-to-right) with generous pure green (#00FF00) space separating both rows and every column.
+
+CHARACTER & STYLE LOCK:
+- Match the exact cream ragdoll/siamese cat from the reference image: dark brown face mask, ears, lower legs, and fluffy tail, bright white paws, bright blue eyes, black collar with small silver tag, crisp dark brown 16-bit pixel outlines.
+
+CRITICAL RULES:
+- In ALL 12 frames, the cat faces strictly RIGHT in consistent side profile with the exact same body scale and ground baseline per row.
+- Background: completely flat, solid pure green (#00FF00).
+- NO ground shadows, NO grid lines, NO borders, NO text, NO motion lines or sparkles.
+
+FRAME-BY-FRAME BIG CAT STRETCH SEQUENCE:
+- Row 1 (Frames 1-6): Standing calmly (1) -> shifting weight slightly back, front paws stepping forward (2) -> extending front paws further, chest dipping, tail rising (3) -> shoulders halfway down, back sloping (4) -> chest low near ground, hindquarters and tail lifted high, eyes squinting happily (5) -> deep big cat stretch peak with blissful squinted smile (6).
+- Row 2 (Frames 7-12): Holding deep peak stretch with tiny satisfied elongation (7) -> lifting chest up and drawing front paws slightly back (8) -> halfway back up with gentle arch (9) -> cute high cat-back arch recovery as front paws step back under shoulders (10) -> back relaxing toward level standing pose (11) -> standing calmly upright on all four paws matching Frame 1 (12).
+```
+
+## 2. Sleepy Yawn: `yawning_new.jpeg` (12 Frames, 2 Rows × 6 Columns)
+- **Reference image:** `generated_sprite_templates/sitting_and_idle_new.jpeg`
+- **Slicer settings:** `fps=10`, `loop=False`, `directional=False`, `scale_mode="match_idle_height"`, `valign="bottom"`, `halign="head_centroid"`
+
+```text
+Create a 12-frame 2D pixel-art sprite sheet animation of this exact sitting cat giving a big cute sleepy yawn, arranged in a clean 2-row by 6-column grid (Row 1 = Frames 1 to 6 left-to-right, Row 2 = Frames 7 to 12 left-to-right) with generous pure green (#00FF00) space separating both rows and every column.
+
+CHARACTER & STYLE LOCK:
+- Match the exact sitting cream ragdoll/siamese cat from the reference image: same seated forward-left angle, colors, white paws, bright blue eyes, black collar with silver tag, and crisp dark brown pixel outlines.
+
+CRITICAL RULES:
+- In ALL 12 frames, the cat stays seated in the exact same position, angle, scale, and ground baseline, with the fluffy tail resting calmly and consistently curled flat beside the body across ALL 12 frames (no tail flipping up and down).
+- Background: completely flat, solid pure green (#00FF00).
+- NO ground shadows, NO grid lines, NO borders, NO text, NO floating Z's.
+
+FRAME-BY-FRAME SLEEPY YAWN SEQUENCE:
+- Row 1 (Frames 1-6): Calm drowsy half-closed blue eyes (1) -> sleepier blink, head tilting slightly back (2) -> mouth beginning to open (3) -> mouth opening wider, eyes squinting shut (4) -> nearly full yawn with pink tongue curling (5) -> peak big sleepy yawn with wide mouth, tiny pink tongue, squeezed-shut eyes, and relaxed ears (6).
+- Row 2 (Frames 7-12): Holding peak yawn gently (7) -> mouth starting to close, tongue pulling in (8) -> mouth half-closed, head lowering smoothly (9) -> tiny sleepy mouth close, eyelids lifting (10) -> mouth closed with soft drowsy blink (11) -> calm seated pose with warm open blue eyes matching Frame 1 (12).
+```
+
+## 3. Zoomies / Gallop Run Cycle: `running_new.jpeg` (12 Frames, 2 Rows × 6 Columns)
+- **Reference image:** `generated_sprite_templates/walking_new.jpeg`
+- **Slicer settings:** `fps=18`, `loop=True`, `directional=True`, `scale_mode="match_walk_height"`, `valign="bottom"`, `halign="centroid"`
+
+```text
+Create a seamless 12-frame 2D pixel-art sprite sheet animation of this exact cat doing an energetic gallop / zoomies run cycle, arranged in a clean 2-row by 6-column grid (Row 1 = Frames 1 to 6 left-to-right, Row 2 = Frames 7 to 12 left-to-right) with generous pure green (#00FF00) space separating both rows and every column.
+
+CHARACTER & STYLE LOCK:
+- Match the exact cream ragdoll/siamese cat from the reference image: dark brown face mask, ears, lower legs, and fluffy tail, bright white paws, bright blue eyes, black collar with silver tag, crisp dark brown 16-bit pixel outlines.
+
+CRITICAL RULES:
+- In ALL 12 frames, the cat faces strictly RIGHT in consistent side profile with the exact same body scale.
+- Background: completely flat, solid pure green (#00FF00).
+- NO ground shadows, NO grid lines, NO borders, NO text, NO speed lines or dust clouds.
+
+FRAME-BY-FRAME SEAMLESS 12-FRAME GALLOP LOOP:
+- Row 1 (Frames 1-6): Tightly gathered mid-stride crouch (1) -> hind paws planting, front paws reaching forward (2) -> beginning hind push-off, torso lengthening (3) -> powerful hind-leg drive, tail streaming back (4) -> launching into extended flight (5) -> peak outstretched airborne gallop horizontally (6).
+- Row 2 (Frames 7-12): Descending toward front strike (7) -> front paw touchdown while hind legs sweep under flanks (8) -> weight rolling over front legs, back arching (9) -> front legs pushing off while hind legs swing forward under belly (10) -> front paws lifting off as hind legs tuck forward (11) -> compact gathered airborne coil looping seamlessly back into Frame 1 (12).
+```

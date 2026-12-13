@@ -40,6 +40,8 @@ from manu_buddy.core.physics import (
 
 _WALK_SPEED_PX_S = 125.0
 _PERCH_WALK_SPEED_PX_S = 100.0
+_RUN_SPEED_PX_S = 780.0
+_PERCH_RUN_SPEED_PX_S = 620.0
 _SNOOZE_WALK_SPEED_PX_S = 165.0
 _FLOOR_GLIDE_SPEED_PX_S = 360.0
 _ZZZ_SPAWN_INTERVAL_S = 2.8
@@ -121,8 +123,9 @@ class CoreEngine:
         self._foot_x: float = geometry.work_area.x + geometry.work_area.width * 0.5
         self._foot_y: float = solve_floor_y(geometry, None)
 
-        # Walking state
+        # Walking & zoomies state
         self._walk_target_x: float = self._foot_x
+        self._zoomies_legs_remaining: int = 0
 
         # Jumping state
         self._jump: JumpTrajectory | None = None
@@ -351,6 +354,7 @@ class CoreEngine:
             self._jump = None
             self._jump_target_window_id = None
             self._pending_landing_window_id = None
+            self._zoomies_legs_remaining = 0
             self._vx = 0.0
             self._vy = 0.0
             if self._state != PetState.GAME_HIDDEN:
@@ -371,7 +375,7 @@ class CoreEngine:
                     if seg is not None:
                         self._foot_x = max(seg[0], min(seg[1], self._foot_x))
                         self._foot_y = win.frame.y
-                        if self._state == PetState.PERCHED_WALK:
+                        if self._state in (PetState.PERCHED_WALK, PetState.RUNNING):
                             self._walk_target_x = max(seg[0], min(seg[1], self._walk_target_x))
                         valid_perch = True
             if not valid_perch:
@@ -380,7 +384,7 @@ class CoreEngine:
             return
 
         self._foot_x = max(min_x, min(max_x, self._foot_x))
-        if self._state == PetState.WALKING:
+        if self._state in (PetState.WALKING, PetState.RUNNING):
             self._walk_target_x = max(min_x, min(max_x, self._walk_target_x))
         if self._state not in (PetState.JUMPING_UP, PetState.FALLING, PetState.GAME_HIDDEN):
             self._foot_y = self._current_floor_y()
@@ -404,6 +408,7 @@ class CoreEngine:
                 PetState.JUMPING_UP,
             )
         ):
+            self._zoomies_legs_remaining = 0
             self._start_jump_to_floor()
 
     def set_sprite_scale(self, scale: float) -> None:
@@ -455,10 +460,49 @@ class CoreEngine:
             PetState.SLEEPING,
         ):
             return False
+        self._zoomies_legs_remaining = 0
         min_s = self._config.sleep_min_seconds
         max_s = max(min_s, self._config.sleep_max_seconds)
         self._set_state(PetState.SLEEPING, duration=self._rng.uniform(min_s, max_s))
         return True
+
+    def do_trick(self, trick_id: str) -> bool:
+        """Trigger a named animation/action on demand from the UI menu."""
+        if self._state in (
+            PetState.SNOOZING,
+            PetState.GAME_HIDDEN,
+            PetState.DRAGGED,
+            PetState.FALLING,
+            PetState.JUMPING_UP,
+            PetState.SNOOZE_EXIT,
+            PetState.SNOOZE_RETURN,
+        ):
+            return False
+        key = trick_id.strip().lower()
+        self._zoomies_legs_remaining = 0
+        self._last_desktop_activity_t = self._sim_time
+
+        if key == "stretch":
+            self._start_stretch()
+            return True
+        if key == "yawn":
+            clip = self._animator.manifest.resolve_clip("yawn")
+            dur = max(1.1, clip.duration or 1.2)
+            self._set_state(PetState.YAWNING, duration=dur, restart_clip=True)
+            return True
+        if key == "run":
+            self._start_zoomies(legs=3)
+            return True
+        if key == "playful_roll":
+            self._set_state(PetState.PLAYFUL_ROLL, duration=3.5, restart_clip=True)
+            return True
+        if key == "meow":
+            self._set_state(PetState.MEOWING, duration=1.1, restart_clip=True)
+            return True
+        if key == "groom":
+            self._set_state(PetState.GROOMING, duration=4.5, restart_clip=True)
+            return True
+        return False
 
     def jump_to_window_now(self) -> bool:
         """Immediately jump onto the best visible unoccluded perchable window."""
@@ -477,6 +521,7 @@ class CoreEngine:
         picked = self._pick_jump_target_window(exclude_window_id=self._perched_window_id)
         if picked is None:
             return False
+        self._zoomies_legs_remaining = 0
         self._start_jump_to_window(picked[0], segments=picked[1])
         return True
 
@@ -494,6 +539,7 @@ class CoreEngine:
             PetState.SNOOZE_RETURN,
         ):
             return False
+        self._zoomies_legs_remaining = 0
         self._start_jump_to_floor()
         return True
 
@@ -608,7 +654,7 @@ class CoreEngine:
                     min_x, max_x = perch_bounds_x(curr_win, sprite_w, geometry=self._geometry)
                 self._foot_x = max(min_x, min(max_x, next_x))
                 self._foot_y = curr_win.frame.y
-                if self._state == PetState.PERCHED_WALK:
+                if self._state in (PetState.PERCHED_WALK, PetState.RUNNING):
                     self._walk_target_x = max(min_x, min(max_x, self._walk_target_x + dx))
                 # If the user just focused a configured calm app that Manu is perched on,
                 # gently hop down to the floor so Manu stays out of the way.
@@ -617,6 +663,7 @@ class CoreEngine:
                     and window is not None
                     and window.window_id == self._perched_window_id
                 ):
+                    self._zoomies_legs_remaining = 0
                     self._start_jump_to_floor()
             else:
                 impulse_x = max(-180.0, min(180.0, dx * 2.0))
@@ -638,6 +685,7 @@ class CoreEngine:
             self._jump = None
             self._pending_landing_window_id = None
             self._pending_snooze_exit = False
+            self._zoomies_legs_remaining = 0
             self._vx = 0.0
             self._vy = 0.0
             self._animator.clear_particles()
@@ -667,6 +715,7 @@ class CoreEngine:
             return
 
         self._last_desktop_activity_t = self._sim_time
+        self._zoomies_legs_remaining = 0
         woke_from_sleep = self._state == PetState.SLEEPING
 
         window_s = self._config.irritated_window_seconds
@@ -701,6 +750,7 @@ class CoreEngine:
         self._jump = None
         self._pending_landing_window_id = None
         self._pending_snooze_exit = False
+        self._zoomies_legs_remaining = 0
         self._vx = 0.0
         self._vy = 0.0
         self._set_state(PetState.DRAGGED, duration=0.0, restart_clip=True)
@@ -748,6 +798,7 @@ class CoreEngine:
         self._emit_event(EventKind.SNOOZE_CHANGED, "snooze_started", duration_seconds=duration_s)
         self._jump = None
         self._pending_landing_window_id = None
+        self._zoomies_legs_remaining = 0
         self._vx = 0.0
         self._vy = 0.0
 
@@ -849,6 +900,8 @@ class CoreEngine:
             self._tick_walking(dt)
         elif self._state == PetState.PERCHED_WALK:
             self._tick_perched_walk(dt)
+        elif self._state == PetState.RUNNING:
+            self._tick_running(dt)
         elif self._state == PetState.JUMPING_UP:
             self._tick_jumping(dt)
         elif self._state == PetState.FALLING:
@@ -880,7 +933,7 @@ class CoreEngine:
                     self._set_state(PetState.PERCHED_IDLE, duration=self._rng.uniform(2.0, 4.5))
                 else:
                     self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.0, 4.5))
-        elif self._state == PetState.MEOWING:
+        elif self._state in (PetState.MEOWING, PetState.STRETCHING, PetState.YAWNING):
             if not self.is_perched:
                 self._glide_to_floor(dt)
             if self._state_elapsed >= self._state_duration:
@@ -1110,6 +1163,19 @@ class CoreEngine:
                         self._foot_y = win.frame.y
                         self._perched_window_id = win.window_id
                         self._emit_event(EventKind.PERCH_CHANGED, "perched", window_id=win.window_id)
+                        if self._zoomies_legs_remaining > 0:
+                            if (max_x - min_x) >= 80.0:
+                                target_x = self._pick_distant_x(
+                                    self._foot_x, min_x, max_x, min_delta=48.0
+                                )
+                                self._walk_target_x = target_x
+                                self._facing = (
+                                    Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
+                                )
+                                self._set_state(PetState.RUNNING, duration=0.0)
+                            else:
+                                self._continue_zoomies()
+                            return
                         self._set_state(PetState.PERCHED_IDLE, duration=self._rng.uniform(2.5, 5.5))
                         return
             # Target window vanished, became unperchable, or got occluded mid-jump
@@ -1128,6 +1194,7 @@ class CoreEngine:
         self._perched_window_id = None
         self._jump = None
         self._pending_landing_window_id = None
+        self._zoomies_legs_remaining = 0
         self._fall_ignore_window_id = ignore_window_id
         self._vx = vx
         self._vy = vy
@@ -1216,6 +1283,9 @@ class CoreEngine:
             self._set_state(PetState.SNOOZE_EXIT, duration=0.0)
             return
         self._pending_snooze_exit = False
+        if self._zoomies_legs_remaining > 0:
+            self._continue_zoomies()
+            return
         self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.0, 4.5))
 
     def _tick_snooze_exit(self, dt: float) -> None:
@@ -1287,6 +1357,10 @@ class CoreEngine:
         hour = float(self._local_hour_provider()) % 24.0
         # Morning (07:00-10:00) & evening (18:00-22:00) energetic windows
         if (7.0 <= hour < 10.0) or (18.0 <= hour < 22.0):
+            if state == PetState.RUNNING:
+                return 1.35
+            if state == PetState.STRETCHING:
+                return 1.15
             if state in (
                 PetState.WALKING,
                 PetState.PERCHED_WALK,
@@ -1294,6 +1368,8 @@ class CoreEngine:
                 PetState.PLAYFUL_ROLL,
             ):
                 return 1.25
+            if state == PetState.YAWNING:
+                return 0.7
             if state == PetState.SLEEPING:
                 return 0.75
             return 1.0
@@ -1301,8 +1377,12 @@ class CoreEngine:
         if hour >= 22.5 or hour < 6.5:
             if state == PetState.SLEEPING:
                 return 1.6
+            if state == PetState.YAWNING:
+                return 1.5
             if state == PetState.GROOMING:
                 return 1.2
+            if state == PetState.RUNNING:
+                return 0.35
             if state in (
                 PetState.WALKING,
                 PetState.PERCHED_WALK,
@@ -1322,7 +1402,10 @@ class CoreEngine:
         if calm < _ALERT_WINDOW_S:
             weights: dict[PetState, float] = {
                 PetState.WALKING: 34.0,
+                PetState.RUNNING: 14.0,
                 PetState.SITTING_IDLE: 26.0,
+                PetState.STRETCHING: 8.0,
+                PetState.YAWNING: 4.0,
                 PetState.GROOMING: 8.0,
                 PetState.PLAYFUL_ROLL: 10.0,
                 PetState.MEOWING: 10.0,
@@ -1332,7 +1415,10 @@ class CoreEngine:
         elif calm > _CALM_THRESHOLD_S:
             weights = {
                 PetState.WALKING: 12.0,
+                PetState.RUNNING: 2.0,
                 PetState.SITTING_IDLE: 18.0,
+                PetState.STRETCHING: 12.0,
+                PetState.YAWNING: 18.0,
                 PetState.GROOMING: 30.0,
                 PetState.PLAYFUL_ROLL: 8.0,
                 PetState.MEOWING: 4.0,
@@ -1342,7 +1428,10 @@ class CoreEngine:
         else:
             weights = {
                 PetState.WALKING: 28.0,
+                PetState.RUNNING: 10.0,
                 PetState.SITTING_IDLE: 22.0,
+                PetState.STRETCHING: 10.0,
+                PetState.YAWNING: 8.0,
                 PetState.GROOMING: 16.0,
                 PetState.PLAYFUL_ROLL: 12.0,
                 PetState.MEOWING: 8.0,
@@ -1355,15 +1444,18 @@ class CoreEngine:
 
         if calm_app:
             weights[PetState.JUMPING_UP] = 0.0
+            weights[PetState.RUNNING] = 0.0
             weights[PetState.MEOWING] = 0.0
             weights[PetState.PLAYFUL_ROLL] *= 0.3
             weights[PetState.WALKING] *= 0.5
             weights[PetState.SITTING_IDLE] *= 1.4
+            weights[PetState.YAWNING] *= 1.3
             weights[PetState.GROOMING] *= 1.3
             weights[PetState.SLEEPING] *= 1.4
 
         if exclude_walk:
             weights[PetState.WALKING] = 0.0
+            weights[PetState.RUNNING] = 0.0
         # Only curl up to sleep or roll playfully from a clean SITTING_IDLE pose
         if self._state != PetState.SITTING_IDLE:
             weights[PetState.SLEEPING] = 0.0
@@ -1380,6 +1472,8 @@ class CoreEngine:
 
         if chosen == PetState.WALKING:
             self._start_floor_walk()
+        elif chosen == PetState.RUNNING:
+            self._start_zoomies(legs=self._rng.randint(2, 3))
         elif chosen == PetState.JUMPING_UP:
             picked = self._pick_jump_target_window()
             if picked is not None:
@@ -1388,6 +1482,11 @@ class CoreEngine:
                 self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.5, 6.0))
         elif chosen == PetState.SITTING_IDLE:
             self._set_state(PetState.SITTING_IDLE, duration=self._rng.uniform(2.5, 6.0))
+        elif chosen == PetState.STRETCHING:
+            self._start_stretch()
+        elif chosen == PetState.YAWNING:
+            clip = self._animator.manifest.resolve_clip("yawn")
+            self._set_state(PetState.YAWNING, duration=max(1.1, clip.duration or 1.2), restart_clip=True)
         elif chosen == PetState.GROOMING:
             self._set_state(PetState.GROOMING, duration=self._rng.uniform(3.5, 7.0))
         elif chosen == PetState.SLEEPING:
@@ -1415,10 +1514,13 @@ class CoreEngine:
             raw: dict[str, float] = {
                 "walk": 16.0 if seg_width > 24.0 else 0.0,
                 "idle": 18.0,
+                "stretch": 10.0 if seg_width >= 40.0 else 0.0,
+                "yawn": 14.0,
                 "groom": 22.0,
                 "sleep": 26.0 if can_sleep else 0.0,
                 "roll": 8.0 if seg_width >= 40.0 else 0.0,
                 "meow": 3.0,
+                "zoomies": 2.0 if (has_other_window or seg_width >= 80.0) else 0.0,
                 "hop_other": 5.0 if has_other_window else 0.0,
                 "jump_floor": 10.0,
             }
@@ -1426,10 +1528,13 @@ class CoreEngine:
             raw = {
                 "walk": 32.0 if seg_width > 24.0 else 0.0,
                 "idle": 18.0,
+                "stretch": 8.0 if seg_width >= 40.0 else 0.0,
+                "yawn": 6.0,
                 "groom": 14.0,
                 "sleep": 10.0 if can_sleep else 0.0,
                 "roll": 10.0 if seg_width >= 40.0 else 0.0,
                 "meow": 6.0,
+                "zoomies": 8.0 if (has_other_window or seg_width >= 80.0) else 0.0,
                 "hop_other": 9.0 if has_other_window else 0.0,
                 "jump_floor": 15.0,
             }
@@ -1437,10 +1542,13 @@ class CoreEngine:
         state_map = {
             "walk": PetState.PERCHED_WALK,
             "idle": PetState.PERCHED_IDLE,
+            "stretch": PetState.STRETCHING,
+            "yawn": PetState.YAWNING,
             "groom": PetState.GROOMING,
             "sleep": PetState.SLEEPING,
             "roll": PetState.PLAYFUL_ROLL,
             "meow": PetState.MEOWING,
+            "zoomies": PetState.RUNNING,
             "hop_other": PetState.JUMPING_UP,
             "jump_floor": PetState.JUMPING_UP,
         }
@@ -1449,6 +1557,7 @@ class CoreEngine:
 
         if calm_app:
             raw["meow"] = 0.0
+            raw["zoomies"] = 0.0
             raw["hop_other"] = 0.0
             raw["roll"] *= 0.3
 
@@ -1489,6 +1598,11 @@ class CoreEngine:
             self._walk_target_x = target_x
             self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
             self._set_state(PetState.PERCHED_WALK, duration=0.0)
+        elif chosen == "stretch":
+            self._start_stretch()
+        elif chosen == "yawn":
+            clip = self._animator.manifest.resolve_clip("yawn")
+            self._set_state(PetState.YAWNING, duration=max(1.1, clip.duration or 1.2), restart_clip=True)
         elif chosen == "groom":
             self._set_state(PetState.GROOMING, duration=self._rng.uniform(3.5, 6.5))
         elif chosen == "sleep":
@@ -1499,6 +1613,8 @@ class CoreEngine:
             self._set_state(PetState.PLAYFUL_ROLL, duration=self._rng.uniform(2.5, 4.5))
         elif chosen == "meow":
             self._set_state(PetState.MEOWING, duration=1.1, restart_clip=True)
+        elif chosen == "zoomies":
+            self._start_zoomies(legs=self._rng.randint(2, 3))
         elif chosen == "hop_other" and other is not None:
             self._start_jump_to_window(other[0], segments=other[1])
         elif chosen == "jump_floor":
@@ -1513,6 +1629,148 @@ class CoreEngine:
         self._walk_target_x = target_x
         self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
         self._set_state(PetState.WALKING, duration=0.0)
+
+    def _start_stretch(self) -> None:
+        # Seated clips (idle_sit, groom, yawn, meow, reactions) are non-directional and drawn
+        # facing forward-left. Match that visual facing so Manu doesn't abruptly flip 180 deg
+        # right before stretching, while preserving current facing when already standing/moving.
+        if self._state in (
+            PetState.SITTING_IDLE,
+            PetState.PERCHED_IDLE,
+            PetState.GROOMING,
+            PetState.YAWNING,
+            PetState.MEOWING,
+            PetState.REACT_HAPPY,
+            PetState.REACT_IRRITATED,
+        ):
+            self._facing = Facing.LEFT
+        clip = self._animator.manifest.resolve_clip("stretch")
+        dur = max(1.1, clip.duration or 2.9)
+        self._set_state(PetState.STRETCHING, duration=dur, restart_clip=True)
+
+    def _start_floor_run(self) -> None:
+        sprite_w, _ = self._ref_sprite_size()
+        min_x, max_x = floor_bounds_x(self._geometry, sprite_w)
+        span = max_x - min_x
+        min_delta = min(700.0, span * 0.55) if span > 220.0 else max(80.0, span * 0.5)
+        target_x = self._pick_distant_x(self._foot_x, min_x, max_x, min_delta=min_delta)
+        self._walk_target_x = target_x
+        self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
+        self._set_state(PetState.RUNNING, duration=0.0)
+
+    def _start_zoomies(self, *, legs: int = 3) -> None:
+        """Start a multi-leg zoomies burst: sprints + window-to-window hops when windows exist."""
+        self._zoomies_legs_remaining = max(1, int(legs))
+        can_window_hop = self._config.enable_perching and not self.is_calm_app_active
+
+        if self._perched_window_id is not None:
+            entry = self._find_visible_window(self._perched_window_id)
+            sprite_w, sprite_h = self._ref_sprite_size()
+            if entry is None or not is_window_perchable(entry[0], sprite_w, sprite_h, self._geometry):
+                self._enter_falling(vx=0.0, vy=0.0)
+                return
+            win, front_windows = entry
+            segments = find_unoccluded_perch_segments(
+                win, front_windows, sprite_w, geometry=self._geometry
+            )
+            seg = self._segment_containing(segments, self._foot_x) if segments else None
+            if seg is None:
+                self._enter_falling(vx=0.0, vy=0.0, ignore_window_id=win.window_id)
+                return
+
+            min_x, max_x = seg
+            seg_width = max_x - min_x
+            other = (
+                self._pick_jump_target_window(exclude_window_id=win.window_id)
+                if can_window_hop
+                else None
+            )
+            if other is not None:
+                if seg_width >= 80.0:
+                    target_x = self._pick_distant_x(self._foot_x, min_x, max_x, min_delta=48.0)
+                    self._walk_target_x = target_x
+                    self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
+                    self._set_state(PetState.RUNNING, duration=0.0)
+                else:
+                    self._start_jump_to_window(other[0], segments=other[1])
+            else:
+                self._start_jump_to_floor()
+            return
+
+        self._start_floor_run()
+
+    def _continue_zoomies(self) -> None:
+        """Advance to the next zoomies leg (window-to-window hop, floor->window jump, or sprint)."""
+        self._zoomies_legs_remaining = max(0, self._zoomies_legs_remaining - 1)
+        if self._zoomies_legs_remaining <= 0:
+            if self._perched_window_id is not None:
+                self._set_state(PetState.PERCHED_IDLE, duration=self._rng.uniform(2.0, 4.5))
+            else:
+                self._choose_next_floor_state(exclude_walk=True)
+            return
+
+        can_window_hop = self._config.enable_perching and not self.is_calm_app_active
+        if self._perched_window_id is not None:
+            other = (
+                self._pick_jump_target_window(exclude_window_id=self._perched_window_id)
+                if can_window_hop
+                else None
+            )
+            if other is not None:
+                self._start_jump_to_window(other[0], segments=other[1])
+            else:
+                self._start_jump_to_floor()
+            return
+
+        target = self._pick_jump_target_window() if can_window_hop else None
+        if target is not None:
+            self._start_jump_to_window(target[0], segments=target[1])
+        else:
+            self._start_floor_run()
+
+    def _tick_running(self, dt: float) -> None:
+        if self._perched_window_id is not None:
+            entry = self._find_visible_window(self._perched_window_id)
+            sprite_w, sprite_h = self._ref_sprite_size()
+            if entry is None:
+                self._enter_falling(vx=0.0, vy=0.0)
+                return
+            window, front_windows = entry
+            if not is_window_perchable(window, sprite_w, sprite_h, self._geometry):
+                self._enter_falling(vx=0.0, vy=0.0)
+                return
+            segments = find_unoccluded_perch_segments(
+                window, front_windows, sprite_w, geometry=self._geometry
+            )
+            seg = self._segment_containing(segments, self._foot_x) if segments else None
+            if seg is None:
+                self._enter_falling(vx=0.0, vy=0.0, ignore_window_id=window.window_id)
+                return
+            min_x, max_x = seg
+            self._walk_target_x = max(min_x, min(max_x, self._walk_target_x))
+            self._foot_y = window.frame.y
+
+            dx = self._walk_target_x - self._foot_x
+            step = _PERCH_RUN_SPEED_PX_S * dt
+            if abs(dx) <= step:
+                self._foot_x = self._walk_target_x
+                self._continue_zoomies()
+            else:
+                direction = 1.0 if dx > 0.0 else -1.0
+                self._facing = Facing.RIGHT if direction > 0.0 else Facing.LEFT
+                self._foot_x = max(min_x, min(max_x, self._foot_x + direction * step))
+            return
+
+        self._glide_to_floor(dt)
+        dx = self._walk_target_x - self._foot_x
+        step = _RUN_SPEED_PX_S * dt
+        if abs(dx) <= step:
+            self._foot_x = self._walk_target_x
+            self._continue_zoomies()
+        else:
+            direction = 1.0 if dx > 0.0 else -1.0
+            self._facing = Facing.RIGHT if direction > 0.0 else Facing.LEFT
+            self._foot_x += direction * step
 
     def _start_jump_to_window(
         self,

@@ -128,14 +128,16 @@ class OverlayGtk4Tests(unittest.TestCase):
             self.assertIsNotNone(model)
             assert model is not None
 
-            # Expect 4 flat sections (Actions, Behavior, Snooze, App) and zero nested submenus.
-            self.assertEqual(model.get_n_items(), 4)
-            for idx in range(4):
+            # Expect 5 flat sections (Actions, Do Trick, Behavior, Snooze, App) and zero nested submenus.
+            self.assertEqual(model.get_n_items(), 5)
+            for idx in range(5):
                 self.assertIsNotNone(model.get_item_link(idx, "section"))
                 self.assertIsNone(model.get_item_link(idx, "submenu"))
-            snooze_sec = model.get_item_link(2, "section")
-            app_sec = model.get_item_link(3, "section")
-            assert snooze_sec is not None and app_sec is not None
+            trick_sec = model.get_item_link(1, "section")
+            snooze_sec = model.get_item_link(3, "section")
+            app_sec = model.get_item_link(4, "section")
+            assert trick_sec is not None and snooze_sec is not None and app_sec is not None
+            self.assertEqual(trick_sec.get_n_items(), 6)  # Big Stretch, Sleepy Yawn, Zoomies!, ...
             self.assertEqual(snooze_sec.get_n_items(), 4)  # 15m, 30m, 60m, Custom...
             self.assertEqual(app_sec.get_n_items(), 2)  # Reload Config, Quit
         finally:

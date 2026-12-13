@@ -542,6 +542,23 @@ class TestPlatformHardening(unittest.TestCase):
         self.assertEqual(bus.subs, 2)
         gd.stop()
 
+    def test_declarative_menu_do_trick_submenu_and_app_dispatch(self) -> None:
+        # Both overlay and tray menus expose the Do Trick submenu with stretch, yawn, run
+        for surface in ("overlay", "tray"):
+            items = build_menu(MenuState(is_snoozing=False), surface=surface)
+            trick_menu = next((i for i in items if i.label == "Do Trick"), None)
+            self.assertIsNotNone(trick_menu)
+            assert trick_menu is not None
+            self.assertTrue(trick_menu.enabled)
+            actions = index_menu_actions(items)
+            for trick_id in ("stretch", "yawn", "run", "playful_roll", "meow", "groom"):
+                self.assertIn(MenuAction(MenuActionKind.DO_TRICK, trick_id), actions.values())
+
+        # Disabled while snoozing
+        snooze_items = build_menu(MenuState(is_snoozing=True), surface="tray")
+        snooze_trick = next(i for i in snooze_items if i.label == "Do Trick")
+        self.assertFalse(snooze_trick.enabled)
+
 
 if __name__ == "__main__":
     unittest.main()

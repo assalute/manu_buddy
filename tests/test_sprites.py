@@ -29,6 +29,9 @@ EXPECTED_CLIPS: dict[str, dict[str, object]] = {
     "dragged": {"count": 12, "fps": 7, "loop": True, "directional": False},
     "fall": {"count": 4, "fps": 10, "loop": True, "directional": True},
     "land": {"count": 8, "fps": 16, "loop": False, "directional": True},
+    "stretch": {"count": 12, "fps": 10, "loop": False, "directional": True},
+    "yawn": {"count": 12, "fps": 10, "loop": False, "directional": False},
+    "run": {"count": 12, "fps": 18, "loop": True, "directional": True},
     "transition_stand_to_sit": {"count": 6, "fps": 14, "loop": False, "directional": True},
     "transition_sit_to_sleep": {"count": 6, "fps": 14, "loop": False, "directional": False},
     "transition_sit_to_roll": {"count": 6, "fps": 14, "loop": False, "directional": False},
@@ -42,6 +45,9 @@ EXPECTED_FALLBACKS: dict[str, str] = {
     "dragged": "playful_roll",
     "fall": "walk",
     "land": "idle_sit",
+    "stretch": "idle_sit",
+    "yawn": "idle_sit",
+    "run": "walk",
 }
 
 
@@ -65,6 +71,10 @@ class TestSpriteManifestAndAssets(unittest.TestCase):
             self.assertIn(fallback_target, self.manifest["clips"])
         self.assertEqual(self.manifest["clips"]["meow"]["cues"], {"1": ["meow"]})
         self.assertEqual(self.manifest["clips"]["land"]["cues"], {"0": ["land"]})
+        stretch_durs = self.manifest["clips"]["stretch"].get("frame_durations")
+        self.assertIsNotNone(stretch_durs)
+        self.assertEqual(len(stretch_durs), 12)
+        self.assertGreater(sum(stretch_durs), 2.5)
 
     def test_clip_metadata_and_uniform_dimensions(self) -> None:
         clips = self.manifest["clips"]

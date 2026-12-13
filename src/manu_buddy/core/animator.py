@@ -30,6 +30,9 @@ DEFAULT_FALLBACKS: dict[str, str] = {
     "groom": "idle_sit",
     "sleep": "idle_sit",
     "playful_roll": "idle_sit",
+    "stretch": "idle_sit",
+    "yawn": "idle_sit",
+    "run": "walk",
     "walk": "idle_sit",
 }
 
@@ -152,6 +155,7 @@ def _make_default_clip(
     anchor_x: float | None = None,
     anchor_y: float | None = None,
     cues: tuple[tuple[int, tuple[str, ...]], ...] = (),
+    frame_durations: tuple[float, ...] | None = None,
 ) -> ClipSpec:
     frames = tuple(f"{name}/frame_{i:02d}.png" for i in range(1, frame_count + 1))
     return ClipSpec(
@@ -165,6 +169,7 @@ def _make_default_clip(
         anchor_x=canvas_width * 0.5 if anchor_x is None else anchor_x,
         anchor_y=float(canvas_height) if anchor_y is None else anchor_y,
         cues=cues,
+        frame_durations=frame_durations,
     )
 
 
@@ -178,6 +183,22 @@ def default_manifest() -> SpriteManifest:
         "playful_roll": _make_default_clip("playful_roll", 6, 6.0, True, False, 160, 128),
         "jump": _make_default_clip("jump", 6, 10.0, False, True, 160, 128),
         "meow": _make_default_clip("meow", 6, 7.0, False, False, 140, 128, cues=((1, ("meow",)),)),
+        "stretch": _make_default_clip(
+            "stretch",
+            12,
+            10.0,
+            False,
+            True,
+            174,
+            152,
+            frame_durations=(
+                0.12, 0.12, 0.13, 0.14, 0.18,
+                0.55, 0.65, 0.30,
+                0.16, 0.26, 0.14, 0.15,
+            ),
+        ),
+        "yawn": _make_default_clip("yawn", 12, 10.0, False, False, 140, 128),
+        "run": _make_default_clip("run", 12, 18.0, True, True, 168, 108),
         "react_happy": _make_default_clip("react_happy", 6, 7.0, True, False, 140, 128),
         "react_irritated": _make_default_clip("react_irritated", 6, 7.0, True, False, 140, 128),
         "dragged": _make_default_clip(
@@ -196,6 +217,9 @@ def default_manifest() -> SpriteManifest:
         "dragged": "playful_roll",
         "fall": "walk",
         "land": "idle_sit",
+        "stretch": "idle_sit",
+        "yawn": "idle_sit",
+        "run": "walk",
     }
     return SpriteManifest(
         version=2,

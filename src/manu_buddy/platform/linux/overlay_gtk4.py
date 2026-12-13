@@ -747,12 +747,15 @@ class Gtk4LayerOverlay:
             for node in nodes:
                 if node.children:
                     for child in node.children:
-                        prefix = "● " if child.checked else "   "
-                        label = (
-                            f"{node.label}: {prefix}{child.label}"
-                            if node.label == "Size"
-                            else f"{prefix}{child.label}"
-                        )
+                        if child.toggle_type == "none":
+                            label = child.label
+                        else:
+                            prefix = "● " if child.checked else "   "
+                            label = (
+                                f"{node.label}: {prefix}{child.label}"
+                                if node.label == "Size"
+                                else f"{prefix}{child.label}"
+                            )
                         gitem = Gio.MenuItem.new(label, None)
                         gitem.set_action_and_target_value("manu.menu-item", GLib.Variant("i", child.id))
                         sec_menu.append_item(gitem)

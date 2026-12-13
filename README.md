@@ -19,7 +19,7 @@ A lightweight, living desktop pet featuring **Manu** for **Linux Wayland (KDE Pl
 
 ### Windows 11 (Portable `.zip`)
 
-1. Download [dist/manu-buddy-0.3.0-win64-portable.zip](dist/manu-buddy-0.3.0-win64-portable.zip) (click **Raw** / **Download raw file**).
+1. Download [dist/manu-buddy-0.4.0-win64-portable.zip](dist/manu-buddy-0.4.0-win64-portable.zip) (click **Raw** / **Download raw file**).
 2. Extract the `manu-buddy` folder anywhere and double-click `manu-buddy.exe` (zero Python install required).
 3. Optional: run `manu-buddy.exe --install-autostart` to start with Windows, or place a `config.toml` next to `manu-buddy.exe` (`manu-buddy.exe --init-config --config config.toml`) for portable config.
 
@@ -90,7 +90,7 @@ PYTHONPATH=src python3 -m manu_buddy --uninstall-autostart
 
 - **Left-click Manu:** Pet/poke Manu (`REACT_HAPPY` + floating hearts; clicking rapidly or waking Manu from sleep triggers `REACT_IRRITATED` + anger marks).
 - **Left-click & drag:** Pick Manu up by the scruff and drop Manu onto the floor or an eligible window top edge.
-- **Right-click Manu / System Tray Icon:** **Wake Manu Now** (when snoozing), **Take a Nap**, **Jump to Window / Jump Down**, **Floor Only (No Perching)**, **Size** (`Small 75%` / `Medium 100%` / `Large 125%`), **Monitor** selector (multi-monitor setups), **Snooze** (`15 / 30 / 60 min`, `Custom...`), **Reload Config**, and **Quit**.
+- **Right-click Manu / System Tray Icon:** **Wake Manu Now** (when snoozing), **Take a Nap**, **Do Trick** (**Big Stretch**, **Sleepy Yawn**, **Zoomies!**, **Playful Roll**, **Meow**, **Groom**), **Jump to Window / Jump Down**, **Floor Only (No Perching)**, **Size** (`Small 75%` / `Medium 100%` / `Large 125%`), **Monitor** selector (multi-monitor setups), **Snooze** (`15 / 30 / 60 min`, `Custom...`), **Reload Config**, and **Quit**.
 
 ## Configuration (`~/.config/manu-buddy/config.toml`)
 

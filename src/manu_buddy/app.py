@@ -409,6 +409,8 @@ class ManuBuddyApp:
             self._on_wake()
         elif kind == MenuActionKind.NAP_NOW:
             self._on_nap_now()
+        elif kind == MenuActionKind.DO_TRICK:
+            self._on_do_trick(str(action.value))
         elif kind == MenuActionKind.JUMP_TO_WINDOW:
             self._on_jump_to_window()
         elif kind == MenuActionKind.JUMP_DOWN:
@@ -435,6 +437,13 @@ class ManuBuddyApp:
         if self._engine is None:
             return
         if self._engine.nap_now():
+            self._last_tick_time = self._monotonic()
+            self._apply_frame(self._engine.get_render_frame())
+
+    def _on_do_trick(self, trick_id: str) -> None:
+        if self._engine is None:
+            return
+        if self._engine.do_trick(trick_id):
             self._last_tick_time = self._monotonic()
             self._apply_frame(self._engine.get_render_frame())
 

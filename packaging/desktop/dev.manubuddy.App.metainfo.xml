@@ -28,6 +28,16 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.4.0" date="2026-12-13">
+      <description>
+        <p>
+          Added three 12-frame animations (Big Stretch with Manifest v2 down-stretch linger,
+          Sleepy Yawn, and Zoomies gallop), multi-leg window-to-window Zoomies, on-demand
+          Do Trick menus across Linux and Windows, and a reusable Antigravity CLI sprite
+          generation skill.
+        </p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-13">
       <description>
         <p>

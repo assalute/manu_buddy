@@ -33,10 +33,11 @@ KEY_LOW_THRESHOLD = 28     # <= this: fully opaque foreground (alpha=255)
 KEY_HIGH_THRESHOLD = 145   # >= this: fully transparent background (alpha=0)
 ALPHA_CUTOFF_POST = 10     # Snap ultra-faint post-resize alpha noise to 0
 DETECTION_EXCESS_MAX = 120 # Threshold for coarse frame segmentation
-MIN_FRAME_GAP_PX = 20      # Minimum horizontal background gap between frames
-MIN_FRAME_WIDTH_PX = 40    # Ignore stray specks narrower than this
-MIN_ROW_GAP_PX = 20        # Minimum vertical background gap between sprite rows
-MIN_ROW_HEIGHT_PX = 40     # Ignore stray specks shorter than this
+MIN_FRAME_GAP_PX = 12      # Minimum horizontal background gap at 2720px ref width
+MIN_FRAME_WIDTH_PX = 40    # Ignore stray specks narrower than this (at 2720px ref)
+MIN_ROW_GAP_PX = 20        # Minimum vertical background gap between sprite rows (at 2720px ref)
+MIN_ROW_HEIGHT_PX = 40     # Ignore stray specks shorter than this (at 2720px ref)
+REF_SHEET_WIDTH_PX = 2720.0
 
 # Dragged long-cat scale multiplier relative to base_scale (keeps head/shoulders
 # consistent with idle_sit without squishing the stretched body to 128px height).
@@ -51,11 +52,14 @@ FALLBACKS: dict[str, str] = {
     "dragged": "playful_roll",
     "fall": "walk",
     "land": "idle_sit",
+    "stretch": "idle_sit",
+    "yawn": "idle_sit",
+    "run": "walk",
 }
 
 ValignMode = Literal["bottom", "sheet_baseline", "torso_bottom", "top_scruff", "center"]
 HalignMode = Literal["centroid", "head_centroid"]
-ScaleMode = Literal["base", "match_idle_height", "match_walk_height", "dragged"]
+ScaleMode = Literal["base", "match_idle_height", "match_walk_height", "match_walk_width", "dragged"]
 
 # Walk sprite height relative to idle_sit height (standing cat is ~80% of sitting height)
 WALK_HEIGHT_TO_IDLE_RATIO = 0.80
@@ -74,6 +78,15 @@ class ClipSpec:
     halign: HalignMode
     optional: bool = False
     cues: tuple[tuple[int, tuple[str, ...]], ...] = ()
+    frame_durations: tuple[float, ...] | None = None
+
+
+# Linger comfortably in the deep "down" stretch (Frames 6-8) and arched recovery (Frame 10)
+STRETCH_FRAME_DURATIONS: tuple[float, ...] = (
+    0.12, 0.12, 0.13, 0.14, 0.18,
+    0.55, 0.65, 0.30,
+    0.16, 0.26, 0.14, 0.15,
+)
 
 
 CLIP_SPECS: tuple[ClipSpec, ...] = (
@@ -90,6 +103,20 @@ CLIP_SPECS: tuple[ClipSpec, ...] = (
     ClipSpec("dragged", "dragged_new", 7, True, False, None, "dragged", "top_scruff", "head_centroid"),
     ClipSpec("fall", "falling_and_landing_new", 10, True, True, (0, 1), "base", "center", "centroid"),
     ClipSpec("land", "falling_and_landing_new", 16, False, True, (2, 3, 4, 5), "base", "bottom", "centroid", cues=((0, ("land",)),)),
+    ClipSpec(
+        "stretch",
+        "stretching_new",
+        10,
+        False,
+        True,
+        None,
+        "match_walk_width",
+        "bottom",
+        "centroid",
+        frame_durations=STRETCH_FRAME_DURATIONS,
+    ),
+    ClipSpec("yawn", "yawning_new", 10, False, False, None, "match_idle_height", "bottom", "head_centroid"),
+    ClipSpec("run", "running_new", 18, True, True, None, "match_walk_height", "bottom", "centroid"),
     # Optional pose-transition clips (played forward & reversed by CoreEngine when present)
     ClipSpec("transition_stand_to_sit", "transition_stand_to_sit_new", 14, False, True, None, "base", "bottom", "centroid", optional=True),
     ClipSpec("transition_sit_to_sleep", "transition_sit_to_sleep_new", 14, False, False, None, "base", "bottom", "head_centroid", optional=True),
@@ -274,29 +301,40 @@ def extract_sheet_frames(sheet_path: Path, halign: HalignMode) -> list[Extracted
     green_excess = ImageChops.subtract(g_band, ImageChops.lighter(r_band, b_band))
     coarse_mask = green_excess.point(lambda v: 255 if v < DETECTION_EXCESS_MAX else 0)
 
+    res_scale = w / REF_SHEET_WIDTH_PX
+    min_row_gap = max(4, round(MIN_ROW_GAP_PX * res_scale))
+    min_row_height = max(16, round(MIN_ROW_HEIGHT_PX * res_scale))
+    min_frame_gap = max(3, round(MIN_FRAME_GAP_PX * res_scale))
+    min_frame_width = max(16, round(MIN_FRAME_WIDTH_PX * res_scale))
+
     # First segment horizontal rows (top-to-bottom)
     row_proj = coarse_mask.resize((1, h), Image.Resampling.BILINEAR).tobytes()
-    row_runs = _find_runs(row_proj, MIN_ROW_GAP_PX, MIN_ROW_HEIGHT_PX)
+    row_runs = _find_runs(row_proj, min_row_gap, min_row_height)
     if not row_runs:
         raise RuntimeError(f"No sprite rows found in {sheet_path.name}")
 
     frames: list[ExtractedFrame] = []
-    pad = 8
+    pad = max(2, min(8, round(8 * res_scale)))
     for row_idx, (ry0, ry1) in enumerate(row_runs):
         row_mask = coarse_mask.crop((0, ry0, w, ry1 + 1))
         col_proj = row_mask.resize((w, 1), Image.Resampling.BILINEAR).tobytes()
-        col_runs = _find_runs(col_proj, MIN_FRAME_GAP_PX, MIN_FRAME_WIDTH_PX)
+        col_runs = _find_runs(col_proj, min_frame_gap, min_frame_width)
+
+        row_min_y = 0 if row_idx == 0 else (row_runs[row_idx - 1][1] + ry0) // 2
+        row_max_y = h if row_idx + 1 == len(row_runs) else (ry1 + row_runs[row_idx + 1][0]) // 2
 
         row_frames: list[ExtractedFrame] = []
-        for x0, x1 in col_runs:
+        for col_idx, (x0, x1) in enumerate(col_runs):
             cell_mask = coarse_mask.crop((x0, ry0, x1 + 1, ry1 + 1))
             cell_bb = cell_mask.getbbox()
             if cell_bb is None:
                 continue
-            cx0 = max(0, x0 + cell_bb[0] - pad)
-            cy0 = max(0, ry0 + cell_bb[1] - pad)
-            cx1 = min(w, x0 + cell_bb[2] + pad)
-            cy1 = min(h, ry0 + cell_bb[3] + pad)
+            col_min_x = 0 if col_idx == 0 else (col_runs[col_idx - 1][1] + x0) // 2
+            col_max_x = w if col_idx + 1 == len(col_runs) else (x1 + col_runs[col_idx + 1][0]) // 2
+            cx0 = max(col_min_x, x0 + cell_bb[0] - pad)
+            cy0 = max(row_min_y, ry0 + cell_bb[1] - pad)
+            cx1 = min(col_max_x, x0 + cell_bb[2] + pad)
+            cy1 = min(row_max_y, ry0 + cell_bb[3] + pad)
 
             keyed = chroma_key_and_defringe(sheet.crop((cx0, cy0, cx1, cy1)))
             alpha = keyed.getchannel("A")
@@ -464,10 +502,18 @@ def compose_clip_frames(
     return canvas_frames, canvas_width, canvas_height, export_anchor_x, anchor_y
 
 
-def save_preview_gif(frames: list[Image.Image], fps: int, out_path: Path) -> None:
+def save_preview_gif(
+    frames: list[Image.Image],
+    fps: int,
+    out_path: Path,
+    frame_durations: tuple[float, ...] | None = None,
+) -> None:
     """Write a crisp transparent animated GIF preview with clean frame disposal."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    duration_ms = max(20, round(1000 / max(1, fps)))
+    if frame_durations is not None and len(frame_durations) == len(frames):
+        duration_ms: int | list[int] = [max(20, round(d * 1000)) for d in frame_durations]
+    else:
+        duration_ms = max(20, round(1000 / max(1, fps)))
     palette_frames: list[Image.Image] = []
 
     for fr in frames:
@@ -620,6 +666,13 @@ def run_pipeline(
     idle_median_h = float(statistics.median(fr.src_h for fr in idle_frames))
     base_scale = base_height_px / idle_median_h
 
+    # Reference standing-cat rendered width from walk (for clips with tall raised tails like stretch)
+    walk_spec = next(s for s in CLIP_SPECS if s.name == "walk")
+    walk_frames = get_frames(walk_spec)
+    walk_median_h = float(statistics.median(fr.src_h for fr in walk_frames))
+    walk_median_w = float(statistics.median(fr.src_w for fr in walk_frames))
+    walk_target_w = walk_median_w * base_scale * ((idle_median_h * WALK_HEIGHT_TO_IDLE_RATIO) / walk_median_h)
+
     manifest_clips: dict[str, dict] = {}
     clip_outputs: dict[str, tuple[list[Image.Image], dict]] = {}
 
@@ -665,6 +718,9 @@ def run_pipeline(
         elif spec.scale_mode == "match_walk_height":
             clip_median_h = float(statistics.median(fr.src_h for fr in selected))
             scale = base_scale * ((idle_median_h * WALK_HEIGHT_TO_IDLE_RATIO) / clip_median_h)
+        elif spec.scale_mode == "match_walk_width":
+            clip_median_w = float(statistics.median(fr.src_w for fr in selected))
+            scale = walk_target_w / clip_median_w
         elif spec.scale_mode == "dragged":
             scale = base_scale * DRAGGED_SCALE_FACTOR
         else:
@@ -696,11 +752,18 @@ def run_pipeline(
         }
         if spec.cues:
             meta["cues"] = {str(frame_idx): list(names) for frame_idx, names in spec.cues}
+        if spec.frame_durations is not None and len(spec.frame_durations) == len(rel_paths):
+            meta["frame_durations"] = list(spec.frame_durations)
         manifest_clips[spec.name] = meta
         clip_outputs[spec.name] = (canvas_frames, meta)
 
         # Animated GIF preview
-        save_preview_gif(canvas_frames, effective_fps, previews_dir / f"{spec.name}.gif")
+        save_preview_gif(
+            canvas_frames,
+            effective_fps,
+            previews_dir / f"{spec.name}.gif",
+            frame_durations=spec.frame_durations,
+        )
 
     manifest = {
         "version": 2,
