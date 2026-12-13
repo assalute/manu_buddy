@@ -17,6 +17,7 @@ a = Analysis(
     hiddenimports=[
         "manu_buddy.platform.windows",
         "manu_buddy.platform.windows.win32_api",
+        "manu_buddy.platform.windows.menu_win32",
         "manu_buddy.platform.windows.runner_win32",
         "manu_buddy.platform.windows.overlay_win32",
         "manu_buddy.platform.windows.window_tracker_win32",

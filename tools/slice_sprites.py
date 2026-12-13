@@ -73,6 +73,7 @@ class ClipSpec:
     valign: ValignMode
     halign: HalignMode
     optional: bool = False
+    cues: tuple[tuple[int, tuple[str, ...]], ...] = ()
 
 
 CLIP_SPECS: tuple[ClipSpec, ...] = (
@@ -83,12 +84,12 @@ CLIP_SPECS: tuple[ClipSpec, ...] = (
     ClipSpec("sleep", "sleeping_new", 3, True, False, None, "base", "bottom", "centroid"),
     ClipSpec("playful_roll", "playful_new", 6, True, False, None, "base", "torso_bottom", "centroid"),
     ClipSpec("jump", "jumping_new", 14, False, True, None, "base", "bottom", "centroid"),
-    ClipSpec("meow", "meowing_new", 7, False, False, None, "base", "bottom", "head_centroid"),
+    ClipSpec("meow", "meowing_new", 7, False, False, None, "base", "bottom", "head_centroid", cues=((1, ("meow",)),)),
     ClipSpec("react_happy", "react_happy_new", 7, True, False, None, "base", "bottom", "head_centroid"),
     ClipSpec("react_irritated", "react_irritated_new", 7, True, False, None, "base", "bottom", "head_centroid"),
     ClipSpec("dragged", "dragged_new", 7, True, False, None, "dragged", "top_scruff", "head_centroid"),
     ClipSpec("fall", "falling_and_landing_new", 10, True, True, (0, 1), "base", "center", "centroid"),
-    ClipSpec("land", "falling_and_landing_new", 16, False, True, (2, 3, 4, 5), "base", "bottom", "centroid"),
+    ClipSpec("land", "falling_and_landing_new", 16, False, True, (2, 3, 4, 5), "base", "bottom", "centroid", cues=((0, ("land",)),)),
     # Optional pose-transition clips (played forward & reversed by CoreEngine when present)
     ClipSpec("transition_stand_to_sit", "transition_stand_to_sit_new", 14, False, True, None, "base", "bottom", "centroid", optional=True),
     ClipSpec("transition_sit_to_sleep", "transition_sit_to_sleep_new", 14, False, False, None, "base", "bottom", "head_centroid", optional=True),
@@ -595,6 +596,9 @@ def run_pipeline(
     base_height_px: int = 128,
     drop_walk_tail_dip: bool = False,
     contact_sheet_copy: Path | None = None,
+    pack_id: str = "default",
+    display_name: str = "Manu (Default)",
+    render_filter: str = "nearest",
 ) -> dict:
     """Slice all sprite sheets, write PNGs + manifest + preview GIFs + contact sheet."""
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -680,7 +684,7 @@ def run_pipeline(
             fr_img.save(clip_dir / filename, format="PNG", optimize=True)
             rel_paths.append(f"{spec.name}/{filename}")
 
-        meta = {
+        meta: dict[str, object] = {
             "frames": rel_paths,
             "fps": effective_fps,
             "loop": spec.loop,
@@ -690,6 +694,8 @@ def run_pipeline(
             "anchor_x": ax,
             "anchor_y": ay,
         }
+        if spec.cues:
+            meta["cues"] = {str(frame_idx): list(names) for frame_idx, names in spec.cues}
         manifest_clips[spec.name] = meta
         clip_outputs[spec.name] = (canvas_frames, meta)
 
@@ -697,7 +703,10 @@ def run_pipeline(
         save_preview_gif(canvas_frames, effective_fps, previews_dir / f"{spec.name}.gif")
 
     manifest = {
-        "version": 1,
+        "version": 2,
+        "pack_id": pack_id,
+        "display_name": display_name,
+        "render_filter": render_filter,
         "base_height_px": base_height_px,
         "clips": manifest_clips,
         "fallbacks": dict(FALLBACKS),
@@ -731,6 +740,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Optional extra path to copy the QA contact sheet PNG.",
     )
+    parser.add_argument("--pack-id", type=str, default="default")
+    parser.add_argument("--display-name", type=str, default="Manu (Default)")
+    parser.add_argument(
+        "--render-filter",
+        type=str,
+        choices=("nearest", "smooth"),
+        default="nearest",
+    )
     return parser.parse_args(argv)
 
 
@@ -743,6 +760,9 @@ def main(argv: list[str] | None = None) -> int:
         base_height_px=args.base_height,
         drop_walk_tail_dip=args.drop_walk_tail_dip,
         contact_sheet_copy=args.contact_sheet_copy,
+        pack_id=args.pack_id,
+        display_name=args.display_name,
+        render_filter=args.render_filter,
     )
     print(f"Sliced {len(manifest['clips'])} clips into {args.output_dir}")
     for name, meta in manifest["clips"].items():

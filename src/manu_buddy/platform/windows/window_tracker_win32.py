@@ -403,12 +403,6 @@ class WindowsWindowTracker:
         exe_path = query_process_image_path(pid)
         proc_stem = extract_process_stem(exe_path)
 
-        pid_val = w32.wintypes.DWORD(0)
-        w32.user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_val))
-        pid = int(pid_val.value)
-        if pid == os.getpid():
-            return None
-
         ex_style = int(w32.user32.GetWindowLongW(hwnd, w32.GWL_EXSTYLE))
         is_visible = bool(w32.user32.IsWindowVisible(hwnd))
         is_cloaked = _is_window_cloaked(hwnd)

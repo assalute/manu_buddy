@@ -222,18 +222,13 @@ def create_linux_tray(
     """Construct the KDE StatusNotifierItem D-Bus tray icon."""
     from manu_buddy.platform.linux.tray_linux import LinuxTrayIcon
 
+    del on_snooze, on_snooze_custom, on_quit
     tray = LinuxTrayIcon(
         icon_path=icon_path,
         snooze_presets=tuple(snooze_presets) if snooze_presets is not None else (15, 30, 60),
     )
     if on_wake is not None:
-        tray.set_on_wake(on_wake)
-    if on_snooze is not None:
-        tray.set_on_snooze(on_snooze)
-    if on_snooze_custom is not None and hasattr(tray, "set_on_snooze_custom"):
-        tray.set_on_snooze_custom(on_snooze_custom)
-    if on_quit is not None:
-        tray.set_on_quit(on_quit)
+        tray.set_on_activate(on_wake)
     return tray
 
 

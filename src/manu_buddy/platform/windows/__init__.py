@@ -48,14 +48,14 @@ def create_windows_tray(
     on_snooze_custom: Callable[[], None] | None = None,
     on_quit: Callable[[], None] | None = None,
 ) -> WindowsTrayIcon:
-    return WindowsTrayIcon(
+    del on_snooze, on_snooze_custom, on_quit
+    tray = WindowsTrayIcon(
         icon_path=icon_path,
         snooze_presets=snooze_presets,
-        on_wake=on_wake,
-        on_snooze=on_snooze,
-        on_snooze_custom=on_snooze_custom,
-        on_quit=on_quit,
     )
+    if on_wake is not None:
+        tray.set_on_activate(on_wake)
+    return tray
 
 
 def create_windows_runner(

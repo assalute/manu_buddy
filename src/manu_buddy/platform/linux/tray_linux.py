@@ -1,9 +1,7 @@
 """Lightweight KDE StatusNotifierItem + DBusMenu tray icon over Gio.DBus.
 
-Runs directly on the GLib/GTK main loop (zero background threads) and exposes:
-- Wake Manu Now (also triggered by left-clicking the tray icon)
-- Snooze presets (15m / 30m / 60m by default)
-- Quit
+Runs directly on the GLib/GTK main loop (zero background threads) and renders
+the shared declarative ``core.menu`` specification.
 """
 
 from __future__ import annotations
@@ -17,6 +15,15 @@ from typing import Any
 
 import cairo
 from gi.repository import Gio, GLib
+
+from manu_buddy.core.menu import (
+    MenuAction,
+    MenuActionKind,
+    MenuItem,
+    MenuState,
+    build_menu,
+    index_menu_actions,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -131,29 +138,6 @@ DBUSMENU_INTROSPECTION_XML = f"""
 </node>
 """
 
-_MENU_ID_WAKE = 1
-_MENU_ID_SEP_1 = 2
-_MENU_ID_NAP = 3
-_MENU_ID_JUMP_WINDOW = 4
-_MENU_ID_JUMP_DOWN = 5
-_MENU_ID_FLOOR_ONLY = 6
-_MENU_ID_SIZE_MENU = 7
-_MENU_ID_MONITOR_MENU = 8
-_MENU_ID_SEP_ACTIONS = 9
-_MENU_ID_SNOOZE_BASE = 10
-_MENU_ID_SNOOZE_CUSTOM = 80
-_MENU_ID_RELOAD_CONFIG = 85
-_MENU_ID_SEP_2 = 90
-_MENU_ID_QUIT = 99
-_MENU_ID_SIZE_BASE = 200
-_MENU_ID_MONITOR_BASE = 300
-
-_SIZE_OPTIONS: tuple[tuple[str, float], ...] = (
-    ("Small (75%)", 0.75),
-    ("Medium (100%)", 1.0),
-    ("Large (125%)", 1.25),
-)
-
 
 def load_sni_icon_pixmap(icon_path: str | Path | None, size: int = 32) -> list[tuple[int, int, bytes]]:
     """Decode a PNG sprite into a KDE SNI ARGB32 big-endian ``IconPixmap`` list."""
@@ -225,6 +209,28 @@ def _default_icon_candidates() -> tuple[Path, ...]:
     return tuple(candidates)
 
 
+def _item_to_dbus_props(item: MenuItem) -> dict[str, GLib.Variant]:
+    if item.is_separator:
+        return {
+            "type": GLib.Variant("s", "separator"),
+            "visible": GLib.Variant("b", True),
+        }
+    props: dict[str, GLib.Variant] = {
+        "label": GLib.Variant("s", item.label),
+        "enabled": GLib.Variant("b", item.enabled),
+        "visible": GLib.Variant("b", True),
+    }
+    if item.children:
+        props["children-display"] = GLib.Variant("s", "submenu")
+    elif item.toggle_type == "check":
+        props["toggle-type"] = GLib.Variant("s", "checkmark")
+        props["toggle-state"] = GLib.Variant("i", 1 if item.checked else 0)
+    elif item.toggle_type == "radio":
+        props["toggle-type"] = GLib.Variant("s", "radio")
+        props["toggle-state"] = GLib.Variant("i", 1 if item.checked else 0)
+    return props
+
+
 class LinuxTrayIcon:
     """KDE Plasma 6 StatusNotifierItem tray icon backed by Gio.DBus."""
 
@@ -241,7 +247,7 @@ class LinuxTrayIcon:
         LinuxTrayIcon._instance_counter += 1
         self._service_name = f"org.kde.StatusNotifierItem-{os.getpid()}-{LinuxTrayIcon._instance_counter}"
         self._fallback_icon_name = fallback_icon_name
-        self._snooze_presets: tuple[int, ...] = tuple(int(m) for m in snooze_presets if int(m) > 0) or (15, 30, 60)
+        presets = tuple(int(m) for m in snooze_presets if int(m) > 0) or (15, 30, 60)
         self._injected_bus = bus
 
         resolved_icon = self._resolve_icon_path(icon_path)
@@ -254,27 +260,13 @@ class LinuxTrayIcon:
         self._owner_id: int = 0
         self._revision: int = 1
         self._started: bool = False
-        self._snoozing: bool = False
-        self._snooze_remaining_seconds: float | None = None
 
-        self._on_wake: Callable[[], None] | None = None
-        self._on_snooze: Callable[[int], None] | None = None
-        self._on_snooze_custom: Callable[[], None] | None = None
-        self._on_quit: Callable[[], None] | None = None
-        self._on_nap_now: Callable[[], None] | None = None
-        self._on_jump_to_window: Callable[[], None] | None = None
-        self._on_jump_down: Callable[[], None] | None = None
-        self._on_toggle_perching: Callable[[bool], None] | None = None
-        self._on_set_scale: Callable[[float], None] | None = None
-        self._on_select_monitor: Callable[[int], None] | None = None
-        self._on_reload_config: Callable[[], None] | None = None
+        self._on_menu_action: Callable[[MenuAction], None] | None = None
+        self._on_activate: Callable[[], None] | None = None
 
-        self._is_perched: bool = False
-        self._can_jump_to_window: bool = False
-        self._enable_perching: bool = True
-        self._sprite_scale: float = 1.0
-        self._monitors: tuple[Any, ...] = ()
-        self._active_monitor_index: int = 0
+        self._menu_state: MenuState = MenuState(snooze_presets=presets)
+        self._menu_tree: tuple[MenuItem, ...] = build_menu(self._menu_state, surface="tray")
+        self._menu_actions: dict[int, MenuAction] = index_menu_actions(self._menu_tree)
 
     @staticmethod
     def _resolve_icon_path(explicit: str | Path | None) -> Path | None:
@@ -287,112 +279,51 @@ class LinuxTrayIcon:
                 return candidate
         return None
 
-    def set_on_wake(self, cb: Callable[[], None]) -> None:
-        self._on_wake = cb
+    def set_on_menu_action(self, cb: Callable[[MenuAction], None]) -> None:
+        self._on_menu_action = cb
 
-    def set_on_snooze(self, cb: Callable[[int], None]) -> None:
-        self._on_snooze = cb
-
-    def set_on_snooze_custom(self, cb: Callable[[], None]) -> None:
-        self._on_snooze_custom = cb
-
-    def set_on_quit(self, cb: Callable[[], None]) -> None:
-        self._on_quit = cb
-
-    def set_on_nap_now(self, cb: Callable[[], None]) -> None:
-        self._on_nap_now = cb
-
-    def set_on_jump_to_window(self, cb: Callable[[], None]) -> None:
-        self._on_jump_to_window = cb
-
-    def set_on_jump_down(self, cb: Callable[[], None]) -> None:
-        self._on_jump_down = cb
-
-    def set_on_toggle_perching(self, cb: Callable[[bool], None]) -> None:
-        self._on_toggle_perching = cb
-
-    def set_on_set_scale(self, cb: Callable[[float], None]) -> None:
-        self._on_set_scale = cb
-
-    def set_on_select_monitor(self, cb: Callable[[int], None]) -> None:
-        self._on_select_monitor = cb
-
-    def set_on_reload_config(self, cb: Callable[[], None]) -> None:
-        self._on_reload_config = cb
-
-    def set_controls_state(
-        self,
-        *,
-        is_perched: bool,
-        can_jump_to_window: bool,
-        enable_perching: bool,
-        sprite_scale: float,
-        monitors: Sequence[Any],
-        active_monitor_index: int,
-    ) -> None:
-        self._is_perched = bool(is_perched)
-        self._can_jump_to_window = bool(can_jump_to_window)
-        self._enable_perching = bool(enable_perching)
-        self._sprite_scale = float(sprite_scale)
-        self._monitors = tuple(monitors)
-        self._active_monitor_index = int(active_monitor_index)
-        self._revision += 1
-        if self._bus is not None and self._started:
-            try:
-                self._bus.emit_signal(
-                    None,
-                    MENU_OBJECT_PATH,
-                    MENU_INTERFACE,
-                    "LayoutUpdated",
-                    GLib.Variant("(ui)", (self._revision, 0)),
-                )
-            except Exception:
-                logger.debug("Failed to emit tray controls LayoutUpdated", exc_info=True)
+    def set_on_activate(self, cb: Callable[[], None]) -> None:
+        self._on_activate = cb
 
     @property
     def is_snoozing(self) -> bool:
-        return self._snoozing
+        return self._menu_state.is_snoozing
+
+    @property
+    def menu_items(self) -> tuple[MenuItem, ...]:
+        return self._menu_tree
 
     def _tooltip_subtitle(self) -> str:
-        if not self._snoozing:
+        if not self._menu_state.is_snoozing:
             return "Manu desktop pet"
-        rem = self._snooze_remaining_seconds
-        if rem is not None and math.isfinite(rem) and rem > 0:
+        rem = self._menu_state.snooze_remaining_seconds
+        if math.isfinite(rem) and rem > 0:
             if rem < 60:
                 return "Manu is snoozing (<1 min left)"
             minutes = max(1, int(round(rem / 60.0)))
             return f"Manu is snoozing (~{minutes} min left)"
         return "Manu is snoozing"
 
-    def set_snoozing(self, snoozing: bool, remaining_seconds: float | None = None) -> None:
-        """Update tray tooltip and menu state when Manu enters or leaves SNOOZING."""
-        snoozing = bool(snoozing)
-        normalized_remaining: float | None = None
-        if snoozing and remaining_seconds is not None:
-            try:
-                rem_f = float(remaining_seconds)
-            except (TypeError, ValueError):
-                rem_f = 0.0
-            if math.isfinite(rem_f) and rem_f > 0:
-                normalized_remaining = rem_f
-
-        old_snoozing = self._snoozing
+    def set_menu_state(self, state: MenuState) -> None:
+        """Rebuild DBusMenu tree & emit SNI tooltip/layout signals when state changes."""
+        old_state = self._menu_state
         old_subtitle = self._tooltip_subtitle()
-
-        self._snoozing = snoozing
-        self._snooze_remaining_seconds = normalized_remaining
-
-        state_changed = snoozing != old_snoozing
-        tooltip_changed = self._tooltip_subtitle() != old_subtitle
-        if not state_changed and not tooltip_changed:
+        if state == old_state:
             return
 
-        if state_changed:
+        self._menu_state = state
+        new_tree = build_menu(state, surface="tray")
+        layout_changed = new_tree != self._menu_tree
+        self._menu_tree = new_tree
+        self._menu_actions = index_menu_actions(new_tree)
+        tooltip_changed = self._tooltip_subtitle() != old_subtitle
+
+        if layout_changed:
             self._revision += 1
 
         if self._bus is not None and self._started:
             try:
-                if state_changed or tooltip_changed:
+                if tooltip_changed:
                     self._bus.emit_signal(
                         None,
                         SNI_OBJECT_PATH,
@@ -400,7 +331,7 @@ class LinuxTrayIcon:
                         "NewToolTip",
                         None,
                     )
-                if state_changed:
+                if layout_changed:
                     self._bus.emit_signal(
                         None,
                         MENU_OBJECT_PATH,
@@ -409,7 +340,7 @@ class LinuxTrayIcon:
                         GLib.Variant("(ui)", (self._revision, 0)),
                     )
             except Exception:
-                logger.debug("Failed to emit tray snooze state update signals", exc_info=True)
+                logger.debug("Failed to emit tray state update signals", exc_info=True)
 
     def start(self) -> None:
         """Export StatusNotifierItem + DBusMenu on session D-Bus and register with KDE."""
@@ -502,288 +433,49 @@ class LinuxTrayIcon:
         except Exception as exc:
             logger.warning("Could not register tray icon with StatusNotifierWatcher: %s", exc)
 
-    def _size_submenu_items(self) -> list[tuple[int, dict[str, GLib.Variant]]]:
-        items: list[tuple[int, dict[str, GLib.Variant]]] = []
-        for idx, (label, scale_val) in enumerate(_SIZE_OPTIONS):
-            active = abs(self._sprite_scale - scale_val) < 0.08
-            items.append(
-                (
-                    _MENU_ID_SIZE_BASE + idx,
-                    {
-                        "label": GLib.Variant("s", label),
-                        "enabled": GLib.Variant("b", True),
-                        "visible": GLib.Variant("b", True),
-                        "toggle-type": GLib.Variant("s", "radio"),
-                        "toggle-state": GLib.Variant("i", 1 if active else 0),
-                    },
-                )
-            )
-        return items
-
-    def _monitor_submenu_items(self) -> list[tuple[int, dict[str, GLib.Variant]]]:
-        items: list[tuple[int, dict[str, GLib.Variant]]] = []
-        for mon in self._monitors:
-            idx = int(getattr(mon, "index", 0))
-            name = str(getattr(mon, "name", f"Monitor {idx + 1}"))
-            active = idx == self._active_monitor_index
-            items.append(
-                (
-                    _MENU_ID_MONITOR_BASE + idx,
-                    {
-                        "label": GLib.Variant("s", name),
-                        "enabled": GLib.Variant("b", True),
-                        "visible": GLib.Variant("b", True),
-                        "toggle-type": GLib.Variant("s", "radio"),
-                        "toggle-state": GLib.Variant("i", 1 if active else 0),
-                    },
-                )
-            )
-        return items
-
-    def _menu_items(self) -> list[tuple[int, dict[str, GLib.Variant]]]:
-        items: list[tuple[int, dict[str, GLib.Variant]]] = [
-            (
-                _MENU_ID_WAKE,
-                {
-                    "label": GLib.Variant(
-                        "s",
-                        "Wake Manu Now" if self._snoozing else "Wake Manu Now (Awake)",
-                    ),
-                    "enabled": GLib.Variant("b", self._snoozing),
-                    "visible": GLib.Variant("b", True),
-                },
-            ),
-            (
-                _MENU_ID_SEP_1,
-                {
-                    "type": GLib.Variant("s", "separator"),
-                    "visible": GLib.Variant("b", True),
-                },
-            ),
-            (
-                _MENU_ID_NAP,
-                {
-                    "label": GLib.Variant("s", "Take a Nap"),
-                    "enabled": GLib.Variant("b", not self._snoozing),
-                    "visible": GLib.Variant("b", True),
-                },
-            ),
-        ]
-        if self._is_perched:
-            items.append(
-                (
-                    _MENU_ID_JUMP_DOWN,
-                    {
-                        "label": GLib.Variant("s", "Jump Down"),
-                        "enabled": GLib.Variant("b", not self._snoozing),
-                        "visible": GLib.Variant("b", True),
-                    },
-                )
-            )
-        else:
-            items.append(
-                (
-                    _MENU_ID_JUMP_WINDOW,
-                    {
-                        "label": GLib.Variant("s", "Jump to Window"),
-                        "enabled": GLib.Variant("b", (not self._snoozing) and self._can_jump_to_window),
-                        "visible": GLib.Variant("b", True),
-                    },
-                )
-            )
-        items.append(
-            (
-                _MENU_ID_FLOOR_ONLY,
-                {
-                    "label": GLib.Variant("s", "Floor Only (No Perching)"),
-                    "enabled": GLib.Variant("b", True),
-                    "visible": GLib.Variant("b", True),
-                    "toggle-type": GLib.Variant("s", "checkmark"),
-                    "toggle-state": GLib.Variant("i", 0 if self._enable_perching else 1),
-                },
-            )
-        )
-        items.append(
-            (
-                _MENU_ID_SIZE_MENU,
-                {
-                    "label": GLib.Variant("s", "Size"),
-                    "enabled": GLib.Variant("b", True),
-                    "visible": GLib.Variant("b", True),
-                    "children-display": GLib.Variant("s", "submenu"),
-                },
-            )
-        )
-        if len(self._monitors) > 1:
-            items.append(
-                (
-                    _MENU_ID_MONITOR_MENU,
-                    {
-                        "label": GLib.Variant("s", "Monitor"),
-                        "enabled": GLib.Variant("b", True),
-                        "visible": GLib.Variant("b", True),
-                        "children-display": GLib.Variant("s", "submenu"),
-                    },
-                )
-            )
-        items.append(
-            (
-                _MENU_ID_SEP_ACTIONS,
-                {
-                    "type": GLib.Variant("s", "separator"),
-                    "visible": GLib.Variant("b", True),
-                },
-            )
-        )
-        for idx, minutes in enumerate(self._snooze_presets):
-            items.append(
-                (
-                    _MENU_ID_SNOOZE_BASE + idx,
-                    {
-                        "label": GLib.Variant("s", f"Snooze {minutes} min"),
-                        "enabled": GLib.Variant("b", True),
-                        "visible": GLib.Variant("b", True),
-                    },
-                )
-            )
-        items.append(
-            (
-                _MENU_ID_SNOOZE_CUSTOM,
-                {
-                    "label": GLib.Variant("s", "Snooze Custom..."),
-                    "enabled": GLib.Variant("b", True),
-                    "visible": GLib.Variant("b", True),
-                },
-            )
-        )
-        items.append(
-            (
-                _MENU_ID_SEP_2,
-                {
-                    "type": GLib.Variant("s", "separator"),
-                    "visible": GLib.Variant("b", True),
-                },
-            )
-        )
-        items.append(
-            (
-                _MENU_ID_RELOAD_CONFIG,
-                {
-                    "label": GLib.Variant("s", "Reload Config"),
-                    "enabled": GLib.Variant("b", True),
-                    "visible": GLib.Variant("b", True),
-                },
-            )
-        )
-        items.append(
-            (
-                _MENU_ID_QUIT,
-                {
-                    "label": GLib.Variant("s", "Quit"),
-                    "enabled": GLib.Variant("b", True),
-                    "visible": GLib.Variant("b", True),
-                },
-            )
-        )
-        return items
-
     def trigger_menu_item(self, item_id: int) -> bool:
-        """Dispatch a menu item click by ID. Returns True if handled."""
-        if item_id == _MENU_ID_WAKE:
-            if self._on_wake is not None:
-                self._on_wake()
-            return True
+        """Dispatch a DBusMenu item click by ID. Returns True if handled."""
+        action = self._menu_actions.get(item_id)
+        if action is None:
+            return False
+        if self._on_menu_action is not None:
+            self._on_menu_action(action)
+        return True
 
-        if item_id == _MENU_ID_NAP:
-            if self._on_nap_now is not None:
-                self._on_nap_now()
-            return True
+    def _all_nodes_by_id(self) -> dict[int, MenuItem]:
+        nodes: dict[int, MenuItem] = {}
 
-        if item_id == _MENU_ID_JUMP_WINDOW:
-            if self._on_jump_to_window is not None:
-                self._on_jump_to_window()
-            return True
+        def walk(entries: tuple[MenuItem, ...]) -> None:
+            for item in entries:
+                nodes[item.id] = item
+                if item.children:
+                    walk(item.children)
 
-        if item_id == _MENU_ID_JUMP_DOWN:
-            if self._on_jump_down is not None:
-                self._on_jump_down()
-            return True
-
-        if item_id == _MENU_ID_FLOOR_ONLY:
-            if self._on_toggle_perching is not None:
-                self._on_toggle_perching(not self._enable_perching)
-            return True
-
-        if item_id == _MENU_ID_RELOAD_CONFIG:
-            if self._on_reload_config is not None:
-                self._on_reload_config()
-            return True
-
-        if item_id == _MENU_ID_SNOOZE_CUSTOM:
-            if self._on_snooze_custom is not None:
-                self._on_snooze_custom()
-            return True
-
-        size_idx = item_id - _MENU_ID_SIZE_BASE
-        if 0 <= size_idx < len(_SIZE_OPTIONS):
-            if self._on_set_scale is not None:
-                self._on_set_scale(_SIZE_OPTIONS[size_idx][1])
-            return True
-
-        if item_id >= _MENU_ID_MONITOR_BASE and self._monitors:
-            mon_idx = item_id - _MENU_ID_MONITOR_BASE
-            if any(int(getattr(m, "index", -1)) == mon_idx for m in self._monitors):
-                if self._on_select_monitor is not None:
-                    self._on_select_monitor(mon_idx)
-                return True
-
-        snooze_idx = item_id - _MENU_ID_SNOOZE_BASE
-        if 0 <= snooze_idx < len(self._snooze_presets):
-            minutes = self._snooze_presets[snooze_idx]
-            if self._on_snooze is not None:
-                self._on_snooze(minutes)
-            return True
-
-        if item_id == _MENU_ID_QUIT:
-            if self._on_quit is not None:
-                self._on_quit()
-            return True
-
-        return False
+        walk(self._menu_tree)
+        return nodes
 
     def _build_layout_tuple(
         self, parent_id: int, recursion_depth: int
     ) -> tuple[int, dict[str, GLib.Variant], list[GLib.Variant]]:
-        top_items = self._menu_items()
-        size_items = self._size_submenu_items()
-        mon_items = self._monitor_submenu_items()
-        submenus: dict[int, list[tuple[int, dict[str, GLib.Variant]]]] = {
-            _MENU_ID_SIZE_MENU: size_items,
-            _MENU_ID_MONITOR_MENU: mon_items,
-        }
-        all_items = dict(top_items)
-        all_items.update(size_items)
-        all_items.update(mon_items)
-
-        def _pack_children(
-            entries: list[tuple[int, dict[str, GLib.Variant]]], depth: int
-        ) -> list[GLib.Variant]:
+        def _pack_children(entries: tuple[MenuItem, ...], depth: int) -> list[GLib.Variant]:
             if depth == 0:
                 return []
             next_depth = depth - 1 if depth > 0 else -1
             packed: list[GLib.Variant] = []
-            for cid, cprops in entries:
-                grand = _pack_children(submenus.get(cid, []), next_depth) if cid in submenus else []
-                packed.append(GLib.Variant("(ia{sv}av)", (cid, cprops, grand)))
+            for item in entries:
+                grand = _pack_children(item.children, next_depth) if item.children else []
+                packed.append(GLib.Variant("(ia{sv}av)", (item.id, _item_to_dbus_props(item), grand)))
             return packed
 
         if parent_id == 0:
             root_props = {"children-display": GLib.Variant("s", "submenu")}
-            return (0, root_props, _pack_children(top_items, recursion_depth))
+            return (0, root_props, _pack_children(self._menu_tree, recursion_depth))
 
-        props = all_items.get(parent_id, {})
-        children = _pack_children(submenus.get(parent_id, []), recursion_depth) if parent_id in submenus else []
-        return (parent_id, props, children)
+        node = self._all_nodes_by_id().get(parent_id)
+        if node is None:
+            return (parent_id, {}, [])
+        children = _pack_children(node.children, recursion_depth) if node.children else []
+        return (parent_id, _item_to_dbus_props(node), children)
 
     def _on_sni_get_property(
         self,
@@ -832,8 +524,10 @@ class LinuxTrayIcon:
         invocation: Any,
     ) -> None:
         if method_name == "Activate":
-            if self._on_wake is not None:
-                self._on_wake()
+            if self._on_activate is not None:
+                self._on_activate()
+            elif self._on_menu_action is not None:
+                self._on_menu_action(MenuAction(MenuActionKind.WAKE))
             invocation.return_value(None)
         elif method_name in ("ContextMenu", "SecondaryActivate", "Scroll"):
             invocation.return_value(None)
@@ -879,15 +573,19 @@ class LinuxTrayIcon:
 
         if method_name == "GetGroupProperties":
             ids, _prop_names = parameters.unpack()
-            items_map = {item_id: props for item_id, props in self._menu_items()}
-            result = [(int(item_id), items_map.get(int(item_id), {})) for item_id in ids]
+            nodes = self._all_nodes_by_id()
+            result = [
+                (int(item_id), _item_to_dbus_props(nodes[int(item_id)]) if int(item_id) in nodes else {})
+                for item_id in ids
+            ]
             invocation.return_value(GLib.Variant("(a(ia{sv}))", (result,)))
             return
 
         if method_name == "GetProperty":
             item_id, name = parameters.unpack()
-            items_map = {mid: props for mid, props in self._menu_items()}
-            val = items_map.get(int(item_id), {}).get(str(name), GLib.Variant("s", ""))
+            nodes = self._all_nodes_by_id()
+            props = _item_to_dbus_props(nodes[int(item_id)]) if int(item_id) in nodes else {}
+            val = props.get(str(name), GLib.Variant("s", ""))
             invocation.return_value(GLib.Variant("(v)", (val,)))
             return
 

@@ -28,6 +28,16 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.3.0" date="2026-12-13">
+      <description>
+        <p>
+          Added Manifest v2 sprite pipeline with custom sprite packs and live hot-reload,
+          scale-aware pixel-art rendering, overhang anchor support, typed core event/cue bus,
+          data-driven AnimationGraph, unified declarative menus across Linux and Windows,
+          and automatic config.toml persistence for runtime menu toggles.
+        </p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-12">
       <description>
         <p>

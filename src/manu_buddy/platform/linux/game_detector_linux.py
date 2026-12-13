@@ -248,7 +248,45 @@ class LinuxGameDetector:
     def stop(self) -> None:
         """Cancel timers and unsubscribe from D-Bus signals."""
         self._cancel_pending_restore()
+        self._disconnect_gamemode_dbus()
+        self._cached_pid_key = None
+        self._started = False
 
+    def update_active_window(self, window: WindowSnapshot | None) -> None:
+        """Update the currently active desktop window and re-evaluate gaming state."""
+        self._active_window = window
+        self._recompute_state()
+
+    def update_config(self, config: Any) -> None:
+        """Apply refreshed game-detection config including live GameMode D-Bus toggle."""
+        new_gamemode = bool(
+            _cfg_get(config, "enable_gamemode_dbus", self._enable_gamemode_dbus)
+        )
+        self._enable_process_heuristics = bool(
+            _cfg_get(config, "enable_process_heuristics", self._enable_process_heuristics)
+        )
+        self._restore_debounce_seconds = max(
+            0.0,
+            float(_cfg_get(config, "restore_debounce_seconds", self._restore_debounce_seconds)),
+        )
+        cfg_allow = _cfg_get(config, "always_allow_apps", DEFAULT_ALWAYS_ALLOW_APPS)
+        cfg_suppress = _cfg_get(config, "always_suppress_apps", ())
+        self._always_allow = tuple(str(a).strip().lower() for a in cfg_allow if str(a).strip())
+        self._always_suppress = tuple(str(a).strip().lower() for a in cfg_suppress if str(a).strip())
+        self._cached_pid_key = None
+
+        if new_gamemode != self._enable_gamemode_dbus:
+            self._enable_gamemode_dbus = new_gamemode
+            if self._started:
+                if new_gamemode:
+                    self._connect_gamemode_dbus()
+                else:
+                    self._disconnect_gamemode_dbus()
+                    self._gamemode_clients = 0
+
+        self._recompute_state()
+
+    def _disconnect_gamemode_dbus(self) -> None:
         if self._gamemode_cancellable is not None:
             try:
                 self._gamemode_cancellable.cancel()
@@ -262,30 +300,6 @@ class LinuxGameDetector:
             except Exception:
                 logger.debug("Failed to unsubscribe from GameMode D-Bus signal", exc_info=True)
             self._gamemode_sub_id = 0
-
-        self._cached_pid_key = None
-        self._started = False
-
-    def update_active_window(self, window: WindowSnapshot | None) -> None:
-        """Update the currently active desktop window and re-evaluate gaming state."""
-        self._active_window = window
-        self._recompute_state()
-
-    def update_config(self, config: Any) -> None:
-        """Apply refreshed game-detection config without restarting D-Bus watchers."""
-        self._enable_process_heuristics = bool(
-            _cfg_get(config, "enable_process_heuristics", self._enable_process_heuristics)
-        )
-        self._restore_debounce_seconds = max(
-            0.0,
-            float(_cfg_get(config, "restore_debounce_seconds", self._restore_debounce_seconds)),
-        )
-        cfg_allow = _cfg_get(config, "always_allow_apps", DEFAULT_ALWAYS_ALLOW_APPS)
-        cfg_suppress = _cfg_get(config, "always_suppress_apps", ())
-        self._always_allow = tuple(str(a).strip().lower() for a in cfg_allow if str(a).strip())
-        self._always_suppress = tuple(str(a).strip().lower() for a in cfg_suppress if str(a).strip())
-        self._cached_pid_key = None
-        self._recompute_state()
 
     def set_gamemode_client_count(self, client_count: int) -> None:
         """Update tracked GameMode ``ClientCount`` and re-evaluate gaming state."""

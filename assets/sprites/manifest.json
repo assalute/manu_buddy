@@ -1,5 +1,8 @@
 {
-  "version": 1,
+  "version": 2,
+  "pack_id": "default",
+  "display_name": "Manu (Default)",
+  "render_filter": "nearest",
   "base_height_px": 128,
   "clips": {
     "walk": {
@@ -125,7 +128,12 @@
       "canvas_width": 138,
       "canvas_height": 136,
       "anchor_x": 60,
-      "anchor_y": 136
+      "anchor_y": 136,
+      "cues": {
+        "1": [
+          "meow"
+        ]
+      }
     },
     "react_happy": {
       "frames": [
@@ -216,7 +224,12 @@
       "canvas_width": 164,
       "canvas_height": 136,
       "anchor_x": 89,
-      "anchor_y": 136
+      "anchor_y": 136,
+      "cues": {
+        "0": [
+          "land"
+        ]
+      }
     },
     "transition_stand_to_sit": {
       "frames": [

@@ -17,7 +17,6 @@ except OSError:
     # will surface a clear error when attempting to create the layer surface.
     pass
 
-import json
 import logging
 import math
 import time
@@ -35,6 +34,18 @@ gi.require_version("Gtk4LayerShell", "1.0")
 
 from gi.repository import Gdk, Gio, GLib, Gtk, Gtk4LayerShell  # noqa: E402
 
+from manu_buddy.core.animator import (  # noqa: E402
+    SpriteManifest,
+    load_manifest as load_sprite_manifest,
+)
+from manu_buddy.core.menu import (  # noqa: E402
+    MenuAction,
+    MenuActionKind,
+    MenuItem,
+    MenuState,
+    build_menu,
+    index_menu_actions,
+)
 from manu_buddy.core.models import (  # noqa: E402
     Facing,
     MonitorInfo,
@@ -92,8 +103,8 @@ class Gtk4LayerOverlay:
         self._custom_snooze_dialog: Gtk.Window | None = None
         self._css_installed: bool = False
 
+        self._manifest: SpriteManifest | None = None
         self._clips: dict[str, _LoadedClip] = {}
-        self._fallbacks: dict[str, str] = {}
 
         self._current_frame: RenderFrame | None = None
         self._last_input_region_key: tuple[bool, int, int, int, int] | None = None
@@ -120,30 +131,17 @@ class Gtk4LayerOverlay:
         self._is_dragging: bool = False
         self._drag_samples: deque[tuple[float, float, float]] = deque(maxlen=6)
 
-        # Callbacks matching OverlayBackend protocol + v0.2 runtime controls.
+        # Callbacks matching OverlayBackend protocol.
         self._on_click: Callable[[float, float], None] | None = None
         self._on_drag_start: Callable[[float, float], None] | None = None
         self._on_drag_move: Callable[[float, float], None] | None = None
         self._on_drag_end: Callable[[float, float, float, float], None] | None = None
-        self._on_snooze: Callable[[int], None] | None = None
-        self._on_wake: Callable[[], None] | None = None
-        self._on_quit: Callable[[], None] | None = None
         self._on_geometry_changed: Callable[[ScreenGeometry], None] | None = None
-        self._on_nap_now: Callable[[], None] | None = None
-        self._on_jump_to_window: Callable[[], None] | None = None
-        self._on_jump_down: Callable[[], None] | None = None
-        self._on_toggle_perching: Callable[[bool], None] | None = None
-        self._on_set_scale: Callable[[float], None] | None = None
-        self._on_select_monitor: Callable[[int], None] | None = None
-        self._on_reload_config: Callable[[], None] | None = None
+        self._on_menu_action: Callable[[MenuAction], None] | None = None
 
-        # Runtime menu control state (synced by ManuBuddyApp)
-        self._menu_is_perched: bool = False
-        self._menu_can_jump_to_window: bool = False
-        self._menu_enable_perching: bool = True
-        self._menu_sprite_scale: float = 1.0
-        self._menu_monitors: tuple[MonitorInfo, ...] = ()
-        self._menu_active_monitor_index: int = 0
+        # Declarative menu state (synced by ManuBuddyApp)
+        self._menu_state: MenuState = MenuState(snooze_presets=self._snooze_presets)
+        self._menu_actions: dict[int, MenuAction] = {}
         self._menu_dirty: bool = True
 
     @property
@@ -378,14 +376,13 @@ class Gtk4LayerOverlay:
     def load_manifest(self, manifest_path: str) -> None:
         """Pre-decode all PNG frames referenced in ``manifest.json`` into Cairo surfaces."""
         path = Path(manifest_path).resolve()
-        data = json.loads(path.read_text(encoding="utf-8"))
-        base_dir = path.parent
+        manifest = load_sprite_manifest(path)
+        base_dir = manifest.base_dir or path.parent
 
         loaded: dict[str, _LoadedClip] = {}
-        raw_clips = data.get("clips", {})
-        for clip_name, clip_meta in raw_clips.items():
+        for clip_name, spec in manifest.clips.items():
             surfaces: list[cairo.ImageSurface] = []
-            for rel_frame in clip_meta.get("frames", []):
+            for rel_frame in spec.frames:
                 frame_file = base_dir / rel_frame
                 if not frame_file.is_file():
                     logger.warning("Missing sprite frame %s for clip %r", frame_file, clip_name)
@@ -398,18 +395,17 @@ class Gtk4LayerOverlay:
             if surfaces:
                 loaded[clip_name] = _LoadedClip(
                     frames=tuple(surfaces),
-                    directional=bool(clip_meta.get("directional", False)),
-                    canvas_width=int(clip_meta.get("canvas_width", surfaces[0].get_width())),
-                    canvas_height=int(clip_meta.get("canvas_height", surfaces[0].get_height())),
-                    anchor_x=int(clip_meta.get("anchor_x", surfaces[0].get_width() // 2)),
-                    anchor_y=int(clip_meta.get("anchor_y", surfaces[0].get_height())),
+                    directional=spec.directional,
+                    canvas_width=spec.canvas_width,
+                    canvas_height=spec.canvas_height,
+                    anchor_x=int(round(spec.anchor_x)),
+                    anchor_y=int(round(spec.anchor_y)),
                 )
 
+        self._manifest = manifest
         self._clips = loaded
-        self._fallbacks = {
-            str(k): str(v) for k, v in data.get("fallbacks", {}).items() if k and v
-        }
-        logger.info("Preloaded %d sprite clips from %s", len(self._clips), path)
+        self._force_full_clear = True
+        logger.info("Preloaded %d sprite clips from %s (pack=%s)", len(self._clips), path, manifest.pack_id)
 
     def _surface_origin(self) -> tuple[float, float]:
         """Return global top-left ``(x, y)`` origin of Manu's currently bound monitor."""
@@ -480,55 +476,16 @@ class Gtk4LayerOverlay:
     def set_on_drag_end(self, cb: Callable[[float, float, float, float], None]) -> None:
         self._on_drag_end = cb
 
-    def set_on_snooze(self, cb: Callable[[int], None]) -> None:
-        self._on_snooze = cb
-
-    def set_on_wake(self, cb: Callable[[], None]) -> None:
-        self._on_wake = cb
-
-    def set_on_quit(self, cb: Callable[[], None]) -> None:
-        self._on_quit = cb
-
     def set_on_geometry_changed(self, cb: Callable[[ScreenGeometry], None]) -> None:
         self._on_geometry_changed = cb
 
-    def set_on_nap_now(self, cb: Callable[[], None]) -> None:
-        self._on_nap_now = cb
+    def set_on_menu_action(self, cb: Callable[[MenuAction], None]) -> None:
+        self._on_menu_action = cb
 
-    def set_on_jump_to_window(self, cb: Callable[[], None]) -> None:
-        self._on_jump_to_window = cb
-
-    def set_on_jump_down(self, cb: Callable[[], None]) -> None:
-        self._on_jump_down = cb
-
-    def set_on_toggle_perching(self, cb: Callable[[bool], None]) -> None:
-        self._on_toggle_perching = cb
-
-    def set_on_set_scale(self, cb: Callable[[float], None]) -> None:
-        self._on_set_scale = cb
-
-    def set_on_select_monitor(self, cb: Callable[[int], None]) -> None:
-        self._on_select_monitor = cb
-
-    def set_on_reload_config(self, cb: Callable[[], None]) -> None:
-        self._on_reload_config = cb
-
-    def set_controls_state(
-        self,
-        *,
-        is_perched: bool,
-        can_jump_to_window: bool,
-        enable_perching: bool,
-        sprite_scale: float,
-        monitors: Sequence[MonitorInfo],
-        active_monitor_index: int,
-    ) -> None:
-        self._menu_is_perched = bool(is_perched)
-        self._menu_can_jump_to_window = bool(can_jump_to_window)
-        self._menu_enable_perching = bool(enable_perching)
-        self._menu_sprite_scale = float(sprite_scale)
-        self._menu_monitors = tuple(monitors)
-        self._menu_active_monitor_index = int(active_monitor_index)
+    def set_menu_state(self, state: MenuState) -> None:
+        if state == self._menu_state:
+            return
+        self._menu_state = state
         self._menu_dirty = True
 
     def close(self) -> None:
@@ -754,32 +711,9 @@ class Gtk4LayerOverlay:
 
     def _setup_context_menu(self, window: Gtk.Window, parent: Gtk.Widget) -> None:
         action_group = Gio.SimpleActionGroup()
-
-        for name, cb in (
-            ("nap-now", self._on_action_nap_now),
-            ("jump-window", self._on_action_jump_to_window),
-            ("jump-down", self._on_action_jump_down),
-            ("toggle-perching", self._on_action_toggle_perching),
-            ("snooze-custom", self._on_action_snooze_custom),
-            ("reload-config", self._on_action_reload_config),
-            ("quit", self._on_action_quit),
-        ):
-            act = Gio.SimpleAction.new(name, None)
-            act.connect("activate", cb)
-            action_group.add_action(act)
-
-        scale_action = Gio.SimpleAction.new("set-scale", GLib.VariantType.new("d"))
-        scale_action.connect("activate", self._on_action_set_scale)
-        action_group.add_action(scale_action)
-
-        monitor_action = Gio.SimpleAction.new("set-monitor", GLib.VariantType.new("i"))
-        monitor_action.connect("activate", self._on_action_set_monitor)
-        action_group.add_action(monitor_action)
-
-        snooze_action = Gio.SimpleAction.new("snooze", GLib.VariantType.new("i"))
-        snooze_action.connect("activate", self._on_action_snooze)
-        action_group.add_action(snooze_action)
-
+        menu_action = Gio.SimpleAction.new("menu-item", GLib.VariantType.new("i"))
+        menu_action.connect("activate", self._on_action_menu_item)
+        action_group.add_action(menu_action)
         window.insert_action_group("manu", action_group)
 
         popover = Gtk.PopoverMenu.new_from_model(self._build_context_menu_model())
@@ -790,50 +724,49 @@ class Gtk4LayerOverlay:
         self._menu_dirty = False
 
     def _build_context_menu_model(self) -> Gio.Menu:
+        """Render declarative ``core.menu`` items as flat GTK4 sections (zero nested submenus)."""
+        items = build_menu(self._menu_state, surface="overlay")
+        self._menu_actions = index_menu_actions(items)
+
+        sections: list[tuple[str | None, list[MenuItem]]] = []
+        section_map: dict[str | None, list[MenuItem]] = {}
+
+        for node in items:
+            if node.is_separator:
+                continue
+            sec_key = node.section
+            if sec_key not in section_map:
+                bucket: list[MenuItem] = []
+                section_map[sec_key] = bucket
+                sections.append((sec_key, bucket))
+            section_map[sec_key].append(node)
+
         root_menu = Gio.Menu()
-
-        actions_section = Gio.Menu()
-        actions_section.append("Take a Nap", "manu.nap-now")
-        if self._menu_is_perched:
-            actions_section.append("Jump Down", "manu.jump-down")
-        elif self._menu_can_jump_to_window:
-            actions_section.append("Jump to Window", "manu.jump-window")
-        root_menu.append_section("Actions", actions_section)
-
-        behavior_section = Gio.Menu()
-        floor_only = not self._menu_enable_perching
-        floor_label = "✓ Floor Only (No Perching)" if floor_only else "Floor Only (No Perching)"
-        behavior_section.append(floor_label, "manu.toggle-perching")
-        for label, scale_val in (("Small (75%)", 0.75), ("Medium (100%)", 1.0), ("Large (125%)", 1.25)):
-            active = abs(self._menu_sprite_scale - scale_val) < 0.08
-            prefix = "● " if active else "   "
-            item = Gio.MenuItem.new(f"Size: {prefix}{label}", None)
-            item.set_action_and_target_value("manu.set-scale", GLib.Variant("d", scale_val))
-            behavior_section.append_item(item)
-        root_menu.append_section("Behavior", behavior_section)
-
-        if len(self._menu_monitors) > 1:
-            mon_section = Gio.Menu()
-            for mon in self._menu_monitors:
-                active = mon.index == self._menu_active_monitor_index
-                prefix = "● " if active else "   "
-                item = Gio.MenuItem.new(f"{prefix}{mon.name}", None)
-                item.set_action_and_target_value("manu.set-monitor", GLib.Variant("i", mon.index))
-                mon_section.append_item(item)
-            root_menu.append_section("Monitor", mon_section)
-
-        snooze_section = Gio.Menu()
-        for minutes in self._snooze_presets:
-            item = Gio.MenuItem.new(f"Snooze {minutes} min", None)
-            item.set_action_and_target_value("manu.snooze", GLib.Variant("i", minutes))
-            snooze_section.append_item(item)
-        snooze_section.append("Snooze Custom...", "manu.snooze-custom")
-        root_menu.append_section("Snooze", snooze_section)
-
-        app_section = Gio.Menu()
-        app_section.append("Reload Config", "manu.reload-config")
-        app_section.append("Quit", "manu.quit")
-        root_menu.append_section(None, app_section)
+        for sec_name, nodes in sections:
+            sec_menu = Gio.Menu()
+            for node in nodes:
+                if node.children:
+                    for child in node.children:
+                        prefix = "● " if child.checked else "   "
+                        label = (
+                            f"{node.label}: {prefix}{child.label}"
+                            if node.label == "Size"
+                            else f"{prefix}{child.label}"
+                        )
+                        gitem = Gio.MenuItem.new(label, None)
+                        gitem.set_action_and_target_value("manu.menu-item", GLib.Variant("i", child.id))
+                        sec_menu.append_item(gitem)
+                else:
+                    label = (
+                        f"✓ {node.label}"
+                        if node.toggle_type == "check" and node.checked
+                        else node.label
+                    )
+                    gitem = Gio.MenuItem.new(label, None)
+                    gitem.set_action_and_target_value("manu.menu-item", GLib.Variant("i", node.id))
+                    sec_menu.append_item(gitem)
+            header = None if sec_name == "App" else sec_name
+            root_menu.append_section(header, sec_menu)
 
         return root_menu
 
@@ -862,47 +795,24 @@ class Gtk4LayerOverlay:
         self._popover.set_pointing_to(rect)
         self._popover.popup()
 
-    def _on_action_nap_now(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
-        if self._on_nap_now is not None:
-            self._on_nap_now()
-
-    def _on_action_jump_to_window(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
-        if self._on_jump_to_window is not None:
-            self._on_jump_to_window()
-
-    def _on_action_jump_down(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
-        if self._on_jump_down is not None:
-            self._on_jump_down()
-
-    def _on_action_toggle_perching(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
-        if self._on_toggle_perching is not None:
-            self._on_toggle_perching(not self._menu_enable_perching)
-
-    def _on_action_set_scale(self, _action: Gio.SimpleAction, param: GLib.Variant | None) -> None:
-        if param is not None and self._on_set_scale is not None:
-            self._on_set_scale(float(param.get_double()))
-
-    def _on_action_set_monitor(self, _action: Gio.SimpleAction, param: GLib.Variant | None) -> None:
-        if param is not None and self._on_select_monitor is not None:
-            self._on_select_monitor(int(param.get_int32()))
-
-    def _on_action_reload_config(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
-        if self._on_reload_config is not None:
-            self._on_reload_config()
-
-    def _on_action_snooze(self, _action: Gio.SimpleAction, param: GLib.Variant | None) -> None:
+    def _on_action_menu_item(self, _action: Gio.SimpleAction, param: GLib.Variant | None) -> None:
         if param is None:
             return
-        minutes = int(param.get_int32())
-        if minutes > 0 and self._on_snooze is not None:
-            self._on_snooze(minutes)
+        self.trigger_menu_item(int(param.get_int32()))
 
-    def _on_action_snooze_custom(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
-        self.show_custom_snooze_dialog()
-
-    def _on_action_quit(self, _action: Gio.SimpleAction, _param: GLib.Variant | None) -> None:
-        if self._on_quit is not None:
-            self._on_quit()
+    def trigger_menu_item(self, item_id: int) -> bool:
+        """Dispatch a declarative menu item ID to ``on_menu_action``."""
+        if self._menu_dirty or not self._menu_actions:
+            self._menu_actions = index_menu_actions(build_menu(self._menu_state, surface="overlay"))
+            self._menu_dirty = False
+        action = self._menu_actions.get(item_id)
+        if action is None:
+            return False
+        if self._on_menu_action is not None:
+            self._on_menu_action(action)
+        elif action.kind == MenuActionKind.SNOOZE_CUSTOM:
+            self.show_custom_snooze_dialog()
+        return True
 
     def show_custom_snooze_dialog(self) -> None:
         """Present a small modal-style window to choose a custom snooze duration."""
@@ -952,8 +862,8 @@ class Gtk4LayerOverlay:
                 spin.update()
             minutes = max(1, int(spin.get_value()))
             dialog.close()
-            if self._on_snooze is not None:
-                self._on_snooze(minutes)
+            if self._on_menu_action is not None:
+                self._on_menu_action(MenuAction(MenuActionKind.SNOOZE, minutes))
 
         key_controller = Gtk.EventControllerKey()
 
@@ -991,14 +901,14 @@ class Gtk4LayerOverlay:
     def _resolve_clip(self, clip_name: str) -> _LoadedClip | None:
         if not self._clips:
             return None
-        visited: set[str] = set()
-        current = clip_name
-        while current and current not in visited:
-            visited.add(current)
-            clip = self._clips.get(current)
-            if clip is not None:
-                return clip
-            current = self._fallbacks.get(current, "")
+        direct = self._clips.get(clip_name)
+        if direct is not None:
+            return direct
+        if self._manifest is not None:
+            resolved_name = self._manifest.resolve_clip(clip_name).name
+            resolved = self._clips.get(resolved_name)
+            if resolved is not None:
+                return resolved
         return self._clips.get("idle_sit") or next(iter(self._clips.values()))
 
     @staticmethod
@@ -1118,6 +1028,10 @@ class Gtk4LayerOverlay:
             sy = frame.height / surf_h
             draw_x = frame.x - ox
             draw_y = frame.y - oy
+            use_nearest = frame.render_filter == "nearest"
+            if use_nearest:
+                draw_x = float(round(draw_x))
+                draw_y = float(round(draw_y))
 
             cr.save()
             if clip.directional and frame.facing == Facing.LEFT:
@@ -1127,7 +1041,7 @@ class Gtk4LayerOverlay:
                 cr.translate(draw_x, draw_y)
                 cr.scale(sx, sy)
             cr.set_source_surface(surface, 0.0, 0.0)
-            cr.get_source().set_filter(cairo.FILTER_GOOD)
+            cr.get_source().set_filter(cairo.FILTER_NEAREST if use_nearest else cairo.FILTER_GOOD)
             cr.paint()
             cr.restore()
 

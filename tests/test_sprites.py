@@ -55,12 +55,16 @@ class TestSpriteManifestAndAssets(unittest.TestCase):
         cls.manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
     def test_manifest_top_level_schema(self) -> None:
-        self.assertEqual(self.manifest["version"], 1)
+        self.assertEqual(self.manifest["version"], 2)
+        self.assertEqual(self.manifest["pack_id"], "default")
+        self.assertEqual(self.manifest["render_filter"], "nearest")
         self.assertEqual(self.manifest["base_height_px"], 128)
         self.assertEqual(set(self.manifest["clips"].keys()), set(EXPECTED_CLIPS.keys()))
         self.assertEqual(self.manifest["fallbacks"], EXPECTED_FALLBACKS)
         for fallback_target in self.manifest["fallbacks"].values():
             self.assertIn(fallback_target, self.manifest["clips"])
+        self.assertEqual(self.manifest["clips"]["meow"]["cues"], {"1": ["meow"]})
+        self.assertEqual(self.manifest["clips"]["land"]["cues"], {"0": ["land"]})
 
     def test_clip_metadata_and_uniform_dimensions(self) -> None:
         clips = self.manifest["clips"]

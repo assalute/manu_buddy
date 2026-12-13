@@ -19,7 +19,7 @@ A lightweight, living desktop pet featuring **Manu** for **Linux Wayland (KDE Pl
 
 ### Windows 11 (Portable `.zip`)
 
-1. Download [dist/manu-buddy-0.2.0-win64-portable.zip](dist/manu-buddy-0.2.0-win64-portable.zip) (click **Raw** / **Download raw file**).
+1. Download [dist/manu-buddy-0.3.0-win64-portable.zip](dist/manu-buddy-0.3.0-win64-portable.zip) (click **Raw** / **Download raw file**).
 2. Extract the `manu-buddy` folder anywhere and double-click `manu-buddy.exe` (zero Python install required).
 3. Optional: run `manu-buddy.exe --install-autostart` to start with Windows, or place a `config.toml` next to `manu-buddy.exe` (`manu-buddy.exe --init-config --config config.toml`) for portable config.
 
@@ -96,6 +96,8 @@ PYTHONPATH=src python3 -m manu_buddy --uninstall-autostart
 
 ```toml
 sprite_scale = 1.0
+sprite_pack = "default"
+render_filter = "auto"
 enable_perching = true
 snooze_presets_minutes = [15, 30, 60]
 irritated_click_threshold = 3

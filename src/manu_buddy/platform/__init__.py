@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Callable, Protocol, Sequence
 
-from manu_buddy.core.models import GameDetector, OverlayBackend, WindowTracker
+from manu_buddy.core.models import GameDetector, OverlayBackend, TrayBackend, WindowTracker
 
 
 class AppRunner(Protocol):
@@ -35,7 +35,7 @@ class PlatformBackends:
     overlay: OverlayBackend
     window_tracker: WindowTracker
     game_detector: GameDetector
-    tray: Any
+    tray: TrayBackend | None
 
 
 def _normalize_platform(platform_name: str | None) -> str:

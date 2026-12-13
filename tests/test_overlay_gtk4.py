@@ -8,6 +8,7 @@ from unittest import mock
 
 import cairo
 
+from manu_buddy.core.menu import MenuAction, MenuActionKind
 from manu_buddy.core.models import (
     Facing,
     Particle,
@@ -301,7 +302,9 @@ class OverlayGtk4Tests(unittest.TestCase):
 
         snoozed: list[int] = []
         overlay = Gtk4LayerOverlay()
-        overlay.set_on_snooze(snoozed.append)
+        overlay.set_on_menu_action(
+            lambda act: snoozed.append(int(act.value)) if act.kind == MenuActionKind.SNOOZE else None
+        )
         try:
             overlay.show_custom_snooze_dialog()
             dialog = overlay._custom_snooze_dialog

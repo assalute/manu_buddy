@@ -11,6 +11,7 @@ from typing import Any
 
 from gi.repository import GLib
 
+from manu_buddy.core.menu import MenuAction, MenuActionKind, MenuState
 from manu_buddy.core.models import Rect, WindowSnapshot
 from manu_buddy.platform.linux.tray_linux import (
     MENU_INTERFACE,
@@ -477,7 +478,7 @@ class TestLinuxTrayIcon(unittest.TestCase):
         self.assertEqual(get_tooltip_subtitle(), "Manu desktop pet")
 
         # Enter snooze with ~12 min remaining
-        tray.set_snoozing(True, remaining_seconds=720.0)
+        tray.set_menu_state(MenuState(is_snoozing=True, snooze_remaining_seconds=720.0))
         self.assertEqual(get_tooltip_subtitle(), "Manu is snoozing (~12 min left)")
         self.assertEqual(
             [(s[0], s[2]) for s in bus.emitted_signals],
@@ -486,27 +487,27 @@ class TestLinuxTrayIcon(unittest.TestCase):
 
         # Updating remaining seconds across minute boundary emits NewToolTip only
         bus.emitted_signals.clear()
-        tray.set_snoozing(True, remaining_seconds=660.0)
+        tray.set_menu_state(MenuState(is_snoozing=True, snooze_remaining_seconds=660.0))
         self.assertEqual(get_tooltip_subtitle(), "Manu is snoozing (~11 min left)")
         self.assertEqual([(s[0], s[2]) for s in bus.emitted_signals], [(SNI_OBJECT_PATH, "NewToolTip")])
 
         # Same rounded minute emits no redundant signals
         bus.emitted_signals.clear()
-        tray.set_snoozing(True, remaining_seconds=655.0)
+        tray.set_menu_state(MenuState(is_snoozing=True, snooze_remaining_seconds=655.0))
         self.assertEqual(bus.emitted_signals, [])
 
         # Under 60 seconds shows (<1 min left)
-        tray.set_snoozing(True, remaining_seconds=42.0)
+        tray.set_menu_state(MenuState(is_snoozing=True, snooze_remaining_seconds=42.0))
         self.assertEqual(get_tooltip_subtitle(), "Manu is snoozing (<1 min left)")
         self.assertEqual([(s[0], s[2]) for s in bus.emitted_signals], [(SNI_OBJECT_PATH, "NewToolTip")])
 
         # Snoozing with no remaining time falls back to plain message
-        tray.set_snoozing(True, remaining_seconds=None)
+        tray.set_menu_state(MenuState(is_snoozing=True, snooze_remaining_seconds=0.0))
         self.assertEqual(get_tooltip_subtitle(), "Manu is snoozing")
 
         # Waking clears remaining time and updates both tooltip and menu layout
         bus.emitted_signals.clear()
-        tray.set_snoozing(False)
+        tray.set_menu_state(MenuState(is_snoozing=False, snooze_remaining_seconds=0.0))
         self.assertEqual(get_tooltip_subtitle(), "Manu desktop pet")
         self.assertEqual(
             [(s[0], s[2]) for s in bus.emitted_signals],
@@ -518,8 +519,8 @@ class TestLinuxTrayIcon(unittest.TestCase):
     def test_tray_snooze_custom_menu_item_and_event_trigger(self) -> None:
         bus = _FakeTrayDBusBus()
         tray = LinuxTrayIcon(icon_path=None, snooze_presets=(15, 30), bus=bus)
-        custom_triggered: list[str] = []
-        tray.set_on_snooze_custom(lambda: custom_triggered.append("custom"))
+        custom_triggered: list[MenuAction] = []
+        tray.set_on_menu_action(custom_triggered.append)
         tray.start()
 
         menu_method_cb, _menu_get_prop_cb = bus.registered[MENU_OBJECT_PATH]
@@ -560,7 +561,7 @@ class TestLinuxTrayIcon(unittest.TestCase):
             event_inv,
         )
         self.assertEqual(event_inv.errors, [])
-        self.assertEqual(custom_triggered, ["custom"])
+        self.assertEqual(custom_triggered, [MenuAction(MenuActionKind.SNOOZE_CUSTOM)])
 
         tray.stop()
 

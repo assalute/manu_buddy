@@ -8,8 +8,15 @@ from datetime import datetime
 from pathlib import Path
 import random
 
+from manu_buddy.core.animation_graph import (
+    AnimationGraph,
+    STATE_TARGET_FPS as STATE_TARGET_FPS,
+    STATE_TO_CLIP as STATE_TO_CLIP,
+    resolve_render_filter,
+)
 from manu_buddy.core.animator import Animator, SpriteManifest, default_manifest, load_manifest
 from manu_buddy.core.config import AppConfig
+from manu_buddy.core.events import EventKind, PetEvent
 from manu_buddy.core.models import (
     Facing,
     PetState,
@@ -31,50 +38,6 @@ from manu_buddy.core.physics import (
     step_fall,
 )
 
-# Canonical PetState -> manifest clip name
-STATE_TO_CLIP: dict[PetState, str] = {
-    PetState.WALKING: "walk",
-    PetState.SITTING_IDLE: "idle_sit",
-    PetState.GROOMING: "groom",
-    PetState.SLEEPING: "sleep",
-    PetState.PLAYFUL_ROLL: "playful_roll",
-    PetState.MEOWING: "meow",
-    PetState.JUMPING_UP: "jump",
-    PetState.PERCHED_IDLE: "idle_sit",
-    PetState.PERCHED_WALK: "walk",
-    PetState.REACT_HAPPY: "react_happy",
-    PetState.REACT_IRRITATED: "react_irritated",
-    PetState.DRAGGED: "dragged",
-    PetState.FALLING: "fall",
-    PetState.LANDING: "land",
-    PetState.SNOOZE_EXIT: "walk",
-    PetState.SNOOZING: "sleep",
-    PetState.SNOOZE_RETURN: "walk",
-    PetState.GAME_HIDDEN: "idle_sit",
-}
-
-# Adaptive tick rates: 0 hidden/snoozing, 4/15 sleeping, 12 calm stationary, 30 reactions/meow, 60 motion/physics
-STATE_TARGET_FPS: dict[PetState, int] = {
-    PetState.WALKING: 60,
-    PetState.SITTING_IDLE: 12,
-    PetState.GROOMING: 12,
-    PetState.SLEEPING: 4,
-    PetState.PLAYFUL_ROLL: 12,
-    PetState.MEOWING: 30,
-    PetState.JUMPING_UP: 60,
-    PetState.PERCHED_IDLE: 12,
-    PetState.PERCHED_WALK: 60,
-    PetState.REACT_HAPPY: 30,
-    PetState.REACT_IRRITATED: 30,
-    PetState.DRAGGED: 60,
-    PetState.FALLING: 60,
-    PetState.LANDING: 60,
-    PetState.SNOOZE_EXIT: 60,
-    PetState.SNOOZING: 0,
-    PetState.SNOOZE_RETURN: 60,
-    PetState.GAME_HIDDEN: 0,
-}
-
 _WALK_SPEED_PX_S = 125.0
 _PERCH_WALK_SPEED_PX_S = 100.0
 _SNOOZE_WALK_SPEED_PX_S = 165.0
@@ -83,32 +46,6 @@ _ZZZ_SPAWN_INTERVAL_S = 2.8
 _FALL_SUBSTEP_S = 0.02
 _ALERT_WINDOW_S = 20.0
 _CALM_THRESHOLD_S = 90.0
-
-_STATE_POSE_FAMILY: dict[PetState, str] = {
-    PetState.WALKING: "stand",
-    PetState.PERCHED_WALK: "stand",
-    PetState.LANDING: "stand",
-    PetState.SNOOZE_EXIT: "stand",
-    PetState.SNOOZE_RETURN: "stand",
-    PetState.SITTING_IDLE: "sit",
-    PetState.PERCHED_IDLE: "sit",
-    PetState.GROOMING: "sit",
-    PetState.MEOWING: "sit",
-    PetState.REACT_HAPPY: "sit",
-    PetState.REACT_IRRITATED: "sit",
-    PetState.SLEEPING: "sleep",
-    PetState.PLAYFUL_ROLL: "roll",
-}
-
-# Bidirectional pose transitions: (from_family, to_family) -> (clip_name, reverse)
-_POSE_TRANSITIONS: dict[tuple[str, str], tuple[str, bool]] = {
-    ("stand", "sit"): ("transition_stand_to_sit", False),
-    ("sit", "stand"): ("transition_stand_to_sit", True),
-    ("sit", "sleep"): ("transition_sit_to_sleep", False),
-    ("sleep", "sit"): ("transition_sit_to_sleep", True),
-    ("sit", "roll"): ("transition_sit_to_roll", False),
-    ("roll", "sit"): ("transition_sit_to_roll", True),
-}
 
 
 def _default_local_hour() -> float:
@@ -163,7 +100,10 @@ class CoreEngine:
         self._config = config if config is not None else AppConfig()
         self._rng = random.Random(seed)
         self._local_hour_provider: Callable[[], float] = local_hour_provider or _default_local_hour
+        self._graph = AnimationGraph(resolved_manifest)
         self._animator = Animator(resolved_manifest, initial_clip="idle_sit")
+        self._events: list[PetEvent] = []
+        self._animator.drain_cues()
 
         self._sim_time: float = 0.0
         self._last_desktop_activity_t: float = 0.0
@@ -250,6 +190,83 @@ class CoreEngine:
     @property
     def config(self) -> AppConfig:
         return self._config
+
+    @property
+    def manifest(self) -> SpriteManifest:
+        return self._animator.manifest
+
+    def drain_events(self) -> tuple[PetEvent, ...]:
+        """Return and clear all typed PetEvents emitted since the previous drain."""
+        self._flush_animator_cues()
+        if not self._events:
+            return ()
+        events = tuple(self._events)
+        self._events.clear()
+        return events
+
+    def _emit_event(
+        self,
+        kind: EventKind,
+        name: str,
+        **payload: object,
+    ) -> None:
+        self._events.append(
+            PetEvent(
+                kind=kind,
+                name=name,
+                sim_time=self._sim_time,
+                state=self._state,
+                x=self._foot_x,
+                y=self._foot_y,
+                payload=tuple(payload.items()),
+            )
+        )
+
+    def _flush_animator_cues(self) -> None:
+        cues = self._animator.drain_cues()
+        if not cues:
+            return
+        clip_name = self._animator.clip_name
+        frame_idx = self._animator.frame_index
+        for cue in cues:
+            self._emit_event(
+                EventKind.ANIMATION_CUE,
+                cue,
+                clip=clip_name,
+                frame_index=frame_idx,
+            )
+
+    def reload_manifest(self, manifest: SpriteManifest) -> None:
+        """Hot-swap the active SpriteManifest without restarting or losing position."""
+        old_pack = self._animator.manifest.pack_id
+        self._graph.reload_manifest(manifest)
+        self._animator.reload_manifest(manifest)
+        self._transition_target_clip = None
+        self._transition_restart_target = False
+
+        sprite_w, sprite_h = self._ref_sprite_size()
+        if self._perched_window_id is not None:
+            entry = self._find_visible_window(self._perched_window_id)
+            if entry is not None and is_window_perchable(entry[0], sprite_w, sprite_h, self._geometry):
+                lo, hi = perch_bounds_x(entry[0], sprite_w, geometry=self._geometry)
+                self._foot_x = max(lo, min(hi, self._foot_x))
+            else:
+                self._enter_falling(vx=0.0, vy=0.0)
+        elif self._state not in (
+            PetState.SNOOZE_EXIT,
+            PetState.SNOOZING,
+            PetState.SNOOZE_RETURN,
+            PetState.DRAGGED,
+        ):
+            min_x, max_x = floor_bounds_x(self._geometry, sprite_w)
+            self._foot_x = max(min_x, min(max_x, self._foot_x))
+
+        self._emit_event(
+            EventKind.PACK_CHANGED,
+            manifest.pack_id,
+            previous_pack=old_pack,
+            display_name=manifest.display_name,
+        )
 
     @property
     def geometry(self) -> ScreenGeometry:
@@ -615,6 +632,7 @@ class CoreEngine:
         if gaming == self._is_gaming:
             return
         self._is_gaming = gaming
+        self._emit_event(EventKind.GAMING_CHANGED, "gaming_started" if gaming else "gaming_ended", is_gaming=gaming)
         if gaming:
             self._perched_window_id = None
             self._jump = None
@@ -664,9 +682,15 @@ class CoreEngine:
         if woke_from_sleep or len(self._click_timestamps) >= self._config.irritated_click_threshold:
             self._set_state(PetState.REACT_IRRITATED, duration=1.8, restart_clip=True)
             self._animator.spawn_anger(head_x, head_y, count=2, rng=self._rng)
+            self._emit_event(
+                EventKind.INTERACTION,
+                "pet_irritated",
+                woke_from_sleep=woke_from_sleep,
+            )
         else:
             self._set_state(PetState.REACT_HAPPY, duration=1.6, restart_clip=True)
             self._animator.spawn_hearts(head_x, head_y, count=3, rng=self._rng)
+            self._emit_event(EventKind.INTERACTION, "pet_happy")
 
     def on_drag_start(self, x: float, y: float) -> None:
         """Pick Manu up by the scruff."""
@@ -721,6 +745,7 @@ class CoreEngine:
         """
         duration_s = max(0.0, float(minutes) * 60.0)
         self._snooze_remaining = duration_s
+        self._emit_event(EventKind.SNOOZE_CHANGED, "snooze_started", duration_seconds=duration_s)
         self._jump = None
         self._pending_landing_window_id = None
         self._vx = 0.0
@@ -763,6 +788,7 @@ class CoreEngine:
         """Cancel snooze immediately and walk Manu back onto the screen."""
         self._snooze_remaining = 0.0
         self._pending_snooze_exit = False
+        self._emit_event(EventKind.SNOOZE_CHANGED, "snooze_cancelled")
         if self._is_gaming:
             return
         if self._state == PetState.SNOOZING:
@@ -805,6 +831,7 @@ class CoreEngine:
 
         self._state_elapsed += dt
         self._animator.advance(dt)
+        self._flush_animator_cues()
 
         if self._transition_target_clip is not None:
             if self._animator.finished:
@@ -813,6 +840,7 @@ class CoreEngine:
                 self._transition_target_clip = None
                 self._transition_restart_target = False
                 self._animator.set_clip(target_clip, restart=restart_target, reverse=False)
+                self._flush_animator_cues()
                 self._state_elapsed = 0.0
             else:
                 return self.get_render_frame()
@@ -889,15 +917,19 @@ class CoreEngine:
             render_y = self._drag_y - anchor_y
         else:
             render_x = self._foot_x - anchor_x
-            render_y = self._foot_y - height
+            render_y = self._foot_y - anchor_y
 
         particles = self._animator.get_particles() if visible else ()
-        if self._transition_target_clip is not None:
-            target_fps = 60
-        elif self._state == PetState.SLEEPING:
-            target_fps = 15 if particles else 4
-        else:
-            target_fps = STATE_TARGET_FPS[self._state]
+        target_fps = self._graph.target_fps(
+            self._state,
+            in_transition=self._transition_target_clip is not None,
+            has_particles=bool(particles),
+        )
+        render_filter = resolve_render_filter(
+            self._config.render_filter,
+            self._animator.manifest.render_filter,
+            scale,
+        )
 
         return RenderFrame(
             visible=visible,
@@ -911,6 +943,7 @@ class CoreEngine:
             particles=particles,
             target_fps=target_fps,
             state=self._state,
+            render_filter=render_filter,
         )
 
     # ------------------------------------------------------------------
@@ -927,31 +960,33 @@ class CoreEngine:
         self._state = new_state
         self._state_elapsed = 0.0
         self._state_duration = duration
-        clip_name = STATE_TO_CLIP[new_state]
+        clip_name = self._graph.pick_clip_for_state(new_state, self._rng)
 
         self._transition_target_clip = None
         self._transition_restart_target = False
 
+        if new_state != prev_state:
+            self._emit_event(
+                EventKind.STATE_CHANGED,
+                new_state.name.lower(),
+                previous_state=prev_state.name.lower(),
+                clip=clip_name,
+            )
+
         # Play optional smooth pose-transition clip (forward or reversed) when available.
-        prev_family = _STATE_POSE_FAMILY.get(prev_state)
-        next_family = _STATE_POSE_FAMILY.get(new_state)
-        if (
-            prev_family is not None
-            and next_family is not None
-            and prev_family != next_family
-            and new_state not in (PetState.REACT_IRRITATED,)
-        ):
-            trans = _POSE_TRANSITIONS.get((prev_family, next_family))
-            if trans is not None and self._animator.manifest.has_clip(trans[0]):
-                trans_clip, reverse = trans
-                self._transition_target_clip = clip_name
-                self._transition_restart_target = restart_clip
-                self._animator.set_clip(trans_clip, restart=True, reverse=reverse)
-                if new_state == PetState.SLEEPING:
-                    self._zzz_timer = 0.2
-                return
+        trans = self._graph.resolve_transition(prev_state, new_state)
+        if trans is not None:
+            trans_clip, reverse = trans
+            self._transition_target_clip = clip_name
+            self._transition_restart_target = restart_clip
+            self._animator.set_clip(trans_clip, restart=True, reverse=reverse)
+            self._flush_animator_cues()
+            if new_state == PetState.SLEEPING:
+                self._zzz_timer = 0.2
+            return
 
         self._animator.set_clip(clip_name, restart=restart_clip, reverse=False)
+        self._flush_animator_cues()
         if new_state == PetState.SLEEPING:
             self._zzz_timer = 0.2
 
@@ -1074,6 +1109,7 @@ class CoreEngine:
                         self._foot_x = max(min_x, min(max_x, self._foot_x))
                         self._foot_y = win.frame.y
                         self._perched_window_id = win.window_id
+                        self._emit_event(EventKind.PERCH_CHANGED, "perched", window_id=win.window_id)
                         self._set_state(PetState.PERCHED_IDLE, duration=self._rng.uniform(2.5, 5.5))
                         return
             # Target window vanished, became unperchable, or got occluded mid-jump
@@ -1134,10 +1170,19 @@ class CoreEngine:
             remaining -= step_dt
 
     def _enter_landing(self, *, window_id: str | None) -> None:
+        impact_vy = self._vy
         self._vx = 0.0
         self._vy = 0.0
         self._pending_landing_window_id = window_id
         self._perched_window_id = window_id
+        self._emit_event(
+            EventKind.LANDED,
+            "window" if window_id is not None else "floor",
+            window_id=window_id,
+            impact_speed=impact_vy,
+        )
+        if window_id is not None:
+            self._emit_event(EventKind.PERCH_CHANGED, "perched", window_id=window_id)
         land_clip = self._animator.manifest.resolve_clip("land")
         land_duration = max(0.32, min(0.50, land_clip.duration or 0.36))
         self._set_state(PetState.LANDING, duration=land_duration, restart_clip=True)

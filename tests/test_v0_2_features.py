@@ -13,6 +13,13 @@ from manu_buddy.core.config import (
     parse_config_dict,
     render_default_config_toml,
 )
+from manu_buddy.core.menu import (
+    MenuAction,
+    MenuActionKind,
+    MenuItem,
+    MenuState,
+    index_menu_actions,
+)
 from manu_buddy.core.models import (
     Facing,
     MonitorInfo,
@@ -26,36 +33,12 @@ from manu_buddy.core.models import (
 from manu_buddy.core.state_machine import CoreEngine, matches_calm_app
 from manu_buddy.platform import PlatformBackends
 from manu_buddy.platform.linux.overlay_gtk4 import Gtk4LayerOverlay
-from manu_buddy.platform.linux.tray_linux import (
-    LinuxTrayIcon,
-    _MENU_ID_FLOOR_ONLY,
-    _MENU_ID_JUMP_DOWN,
-    _MENU_ID_JUMP_WINDOW,
-    _MENU_ID_MONITOR_BASE,
-    _MENU_ID_MONITOR_MENU,
-    _MENU_ID_NAP,
-    _MENU_ID_RELOAD_CONFIG,
-    _MENU_ID_SIZE_BASE,
-)
+from manu_buddy.platform.linux.tray_linux import LinuxTrayIcon
 from manu_buddy.platform.windows.overlay_win32 import (
     WindowsOverlayBackend,
-    _CMD_FLOOR_ONLY,
-    _CMD_JUMP_DOWN,
-    _CMD_JUMP_WINDOW,
-    _CMD_MONITOR_BASE,
-    _CMD_NAP,
-    _CMD_RELOAD_CONFIG,
-    _CMD_SIZE_BASE,
     sort_and_index_monitors,
 )
-from manu_buddy.platform.windows.tray_win32 import (
-    WindowsTrayIcon,
-    _CMD_FLOOR_ONLY as TRAY_CMD_FLOOR_ONLY,
-    _CMD_MONITOR_BASE as TRAY_CMD_MONITOR_BASE,
-    _CMD_NAP as TRAY_CMD_NAP,
-    _CMD_RELOAD_CONFIG as TRAY_CMD_RELOAD_CONFIG,
-    _CMD_SIZE_BASE as TRAY_CMD_SIZE_BASE,
-)
+from manu_buddy.platform.windows.tray_win32 import WindowsTrayIcon
 
 
 def _geom(
@@ -300,8 +283,8 @@ class TestAppRuntimeControlsAndMenus(unittest.TestCase):
             def __init__(self) -> None:
                 self.mon_idx = 0
                 self.frames: list[RenderFrame] = []
-                self.cbs: dict[str, object] = {}
-                self.controls_updates: list[dict] = []
+                self.menu_states: list[MenuState] = []
+                self.on_menu_action = None
 
             def load_manifest(self, _p: str) -> None:
                 pass
@@ -323,13 +306,35 @@ class TestAppRuntimeControlsAndMenus(unittest.TestCase):
                 self.mon_idx = max(0, min(len(monitors) - 1, idx))
                 return self.get_screen_geometry()
 
-            def set_controls_state(self, **kw: object) -> None:
-                self.controls_updates.append(kw)
+            def set_work_area(self, _wa) -> None:
+                pass
 
-            def __getattr__(self, name: str):
-                if name.startswith("set_on_"):
-                    return lambda cb, _n=name: self.cbs.__setitem__(_n, cb)
-                raise AttributeError(name)
+            def set_menu_state(self, state: MenuState) -> None:
+                self.menu_states.append(state)
+
+            def set_on_menu_action(self, cb) -> None:
+                self.on_menu_action = cb
+
+            def show_custom_snooze_dialog(self) -> None:
+                pass
+
+            def set_on_click(self, _cb) -> None:
+                pass
+
+            def set_on_drag_start(self, _cb) -> None:
+                pass
+
+            def set_on_drag_move(self, _cb) -> None:
+                pass
+
+            def set_on_drag_end(self, _cb) -> None:
+                pass
+
+            def set_on_geometry_changed(self, _cb) -> None:
+                pass
+
+            def close(self) -> None:
+                pass
 
         class FakeNoop:
             def __init__(self) -> None:
@@ -340,6 +345,9 @@ class TestAppRuntimeControlsAndMenus(unittest.TestCase):
 
             def stop(self) -> None:
                 pass
+
+            def get_visible_windows(self) -> tuple[WindowSnapshot, ...]:
+                return ()
 
             def update_active_window(self, _w) -> None:
                 pass
@@ -368,14 +376,15 @@ class TestAppRuntimeControlsAndMenus(unittest.TestCase):
             )
             app.start()
             assert app.engine is not None
+            assert overlay.on_menu_action is not None
 
-            # Toggle scale & perching via wired callbacks
-            overlay.cbs["set_on_set_scale"](1.25)
+            # Toggle scale & perching via unified MenuAction
+            overlay.on_menu_action(MenuAction(MenuActionKind.SET_SCALE, 1.25))
             self.assertAlmostEqual(app.engine.config.sprite_scale, 1.25)
 
             win = _win("w1", "konsole")
             app.engine.update_window(win, visible_windows=(win,))
-            overlay.cbs["set_on_jump_to_window"]()
+            overlay.on_menu_action(MenuAction(MenuActionKind.JUMP_TO_WINDOW))
             self.assertEqual(app.engine.state, PetState.JUMPING_UP)
             for _ in range(120):
                 app.engine.tick(1 / 60)
@@ -384,22 +393,28 @@ class TestAppRuntimeControlsAndMenus(unittest.TestCase):
             self.assertTrue(app.engine.is_perched)
 
             # Disabling perching smoothly jumps down
-            overlay.cbs["set_on_toggle_perching"](False)
+            overlay.on_menu_action(MenuAction(MenuActionKind.TOGGLE_PERCHING, False))
             self.assertFalse(app.engine.config.enable_perching)
             self.assertEqual(app.engine.state, PetState.JUMPING_UP)
 
             # Monitor switch moves Manu cleanly to Monitor 2
-            overlay.cbs["set_on_select_monitor"](1)
+            overlay.on_menu_action(MenuAction(MenuActionKind.SELECT_MONITOR, 1))
             self.assertEqual(overlay.mon_idx, 1)
             self.assertEqual(app.engine.geometry.screen.x, 2560.0)
             self.assertTrue(2560.0 <= app.engine.foot_x <= 4480.0)
+
+            # Verify runtime toggles auto-saved to config.toml!
+            saved = load_config(cfg_file)
+            self.assertAlmostEqual(saved.sprite_scale, 1.25)
+            self.assertFalse(saved.enable_perching)
+            self.assertEqual(saved.monitor_index, 1)
 
             # Live config reload applies edits from config.toml (scale, monitor_index, game_detector)
             cfg_file.write_text(
                 'sprite_scale = 0.75\nenable_perching = true\nmonitor_index = 0\ncalm_apps = ["zoom"]\n',
                 encoding="utf-8",
             )
-            overlay.cbs["set_on_reload_config"]()
+            overlay.on_menu_action(MenuAction(MenuActionKind.RELOAD_CONFIG))
             self.assertAlmostEqual(app.engine.config.sprite_scale, 0.75)
             self.assertTrue(app.engine.config.enable_perching)
             self.assertEqual(app.engine.config.calm_apps, ("zoom",))
@@ -412,18 +427,7 @@ class TestAppRuntimeControlsAndMenus(unittest.TestCase):
             MonitorInfo(0, "Monitor 1 (2560x1440)", Rect(0, 0, 2560, 1440), Rect(0, 0, 2560, 1392), 1.0, True),
             MonitorInfo(1, "Monitor 2 (1920x1080)", Rect(2560, 0, 1920, 1080), Rect(2560, 0, 1920, 1040), 1.0, False),
         )
-        events: list[tuple] = []
-
-        # Linux KDE tray
-        ltray = LinuxTrayIcon()
-        ltray.set_on_nap_now(lambda: events.append(("nap",)))
-        ltray.set_on_jump_to_window(lambda: events.append(("jump_win",)))
-        ltray.set_on_jump_down(lambda: events.append(("jump_down",)))
-        ltray.set_on_toggle_perching(lambda en: events.append(("perch", en)))
-        ltray.set_on_set_scale(lambda sc: events.append(("scale", sc)))
-        ltray.set_on_select_monitor(lambda idx: events.append(("mon", idx)))
-        ltray.set_on_reload_config(lambda: events.append(("reload",)))
-        ltray.set_controls_state(
+        state = MenuState(
             is_perched=False,
             can_jump_to_window=True,
             enable_perching=True,
@@ -431,95 +435,98 @@ class TestAppRuntimeControlsAndMenus(unittest.TestCase):
             monitors=monitors,
             active_monitor_index=0,
         )
-        top_ids = [item_id for item_id, _ in ltray._menu_items()]
-        self.assertIn(_MENU_ID_MONITOR_MENU, top_ids)
-        self.assertTrue(ltray.trigger_menu_item(_MENU_ID_NAP))
-        self.assertTrue(ltray.trigger_menu_item(_MENU_ID_JUMP_WINDOW))
-        self.assertTrue(ltray.trigger_menu_item(_MENU_ID_JUMP_DOWN))
-        self.assertTrue(ltray.trigger_menu_item(_MENU_ID_FLOOR_ONLY))
-        self.assertTrue(ltray.trigger_menu_item(_MENU_ID_SIZE_BASE + 2))
-        self.assertTrue(ltray.trigger_menu_item(_MENU_ID_MONITOR_BASE + 1))
-        self.assertTrue(ltray.trigger_menu_item(_MENU_ID_RELOAD_CONFIG))
+
+        def find_id(items: tuple[MenuItem, ...], kind: MenuActionKind, value: object = None) -> int:
+            for item_id, action in index_menu_actions(items).items():
+                if action.kind == kind and action.value == value:
+                    return item_id
+            raise AssertionError(f"Action {(kind, value)} not found in menu")
+
+        # Linux KDE tray
+        events: list[MenuAction] = []
+        ltray = LinuxTrayIcon()
+        ltray.set_on_menu_action(events.append)
+        ltray.set_menu_state(state)
+        self.assertTrue(any(item.label == "Monitor" for item in ltray.menu_items))
+        for kind, val in (
+            (MenuActionKind.NAP_NOW, None),
+            (MenuActionKind.JUMP_TO_WINDOW, None),
+            (MenuActionKind.TOGGLE_PERCHING, False),
+            (MenuActionKind.SET_SCALE, 1.25),
+            (MenuActionKind.SELECT_MONITOR, 1),
+            (MenuActionKind.RELOAD_CONFIG, None),
+        ):
+            self.assertTrue(ltray.trigger_menu_item(find_id(ltray.menu_items, kind, val)))
         self.assertEqual(
             events,
             [
-                ("nap",),
-                ("jump_win",),
-                ("jump_down",),
-                ("perch", False),
-                ("scale", 1.25),
-                ("mon", 1),
-                ("reload",),
+                MenuAction(MenuActionKind.NAP_NOW),
+                MenuAction(MenuActionKind.JUMP_TO_WINDOW),
+                MenuAction(MenuActionKind.TOGGLE_PERCHING, False),
+                MenuAction(MenuActionKind.SET_SCALE, 1.25),
+                MenuAction(MenuActionKind.SELECT_MONITOR, 1),
+                MenuAction(MenuActionKind.RELOAD_CONFIG),
             ],
         )
 
         # Windows overlay + tray command dispatch
-        w_events: list[tuple] = []
+        w_events: list[MenuAction] = []
         w_ov = WindowsOverlayBackend()
-        w_ov.set_on_nap_now(lambda: w_events.append(("nap",)))
-        w_ov.set_on_jump_to_window(lambda: w_events.append(("jump_win",)))
-        w_ov.set_on_jump_down(lambda: w_events.append(("jump_down",)))
-        w_ov.set_on_toggle_perching(lambda en: w_events.append(("perch", en)))
-        w_ov.set_on_set_scale(lambda sc: w_events.append(("scale", sc)))
-        w_ov.set_on_select_monitor(lambda idx: w_events.append(("mon", idx)))
-        w_ov.set_on_reload_config(lambda: w_events.append(("reload",)))
-        w_ov.set_controls_state(
-            is_perched=False,
-            can_jump_to_window=True,
-            enable_perching=True,
-            sprite_scale=1.0,
-            monitors=monitors,
-            active_monitor_index=0,
-        )
-        for cmd in (
-            _CMD_NAP,
-            _CMD_JUMP_WINDOW,
-            _CMD_JUMP_DOWN,
-            _CMD_FLOOR_ONLY,
-            _CMD_SIZE_BASE + 0,
-            _CMD_MONITOR_BASE + 1,
-            _CMD_RELOAD_CONFIG,
+        w_ov.set_on_menu_action(w_events.append)
+        w_ov.set_menu_state(state)
+        for kind, val in (
+            (MenuActionKind.NAP_NOW, None),
+            (MenuActionKind.JUMP_TO_WINDOW, None),
+            (MenuActionKind.TOGGLE_PERCHING, False),
+            (MenuActionKind.SET_SCALE, 0.75),
+            (MenuActionKind.SELECT_MONITOR, 1),
+            (MenuActionKind.RELOAD_CONFIG, None),
         ):
-            w_ov._handle_menu_command(cmd)
+            self.assertTrue(w_ov._handle_menu_command(find_id(w_ov.menu_items, kind, val)))
         self.assertEqual(
             w_events,
             [
-                ("nap",),
-                ("jump_win",),
-                ("jump_down",),
-                ("perch", False),
-                ("scale", 0.75),
-                ("mon", 1),
-                ("reload",),
+                MenuAction(MenuActionKind.NAP_NOW),
+                MenuAction(MenuActionKind.JUMP_TO_WINDOW),
+                MenuAction(MenuActionKind.TOGGLE_PERCHING, False),
+                MenuAction(MenuActionKind.SET_SCALE, 0.75),
+                MenuAction(MenuActionKind.SELECT_MONITOR, 1),
+                MenuAction(MenuActionKind.RELOAD_CONFIG),
             ],
         )
 
-        wt_events: list[tuple] = []
+        wt_events: list[MenuAction] = []
         w_tray = WindowsTrayIcon()
-        w_tray.set_on_nap_now(lambda: wt_events.append(("nap",)))
-        w_tray.set_on_toggle_perching(lambda en: wt_events.append(("perch", en)))
-        w_tray.set_on_set_scale(lambda sc: wt_events.append(("scale", sc)))
-        w_tray.set_on_select_monitor(lambda idx: wt_events.append(("mon", idx)))
-        w_tray.set_on_reload_config(lambda: wt_events.append(("reload",)))
-        w_tray.set_controls_state(
-            is_perched=True,
-            can_jump_to_window=False,
-            enable_perching=True,
-            sprite_scale=1.0,
-            monitors=monitors,
-            active_monitor_index=0,
+        w_tray.set_on_menu_action(wt_events.append)
+        w_tray.set_menu_state(
+            MenuState(
+                is_perched=True,
+                can_jump_to_window=False,
+                enable_perching=True,
+                sprite_scale=1.0,
+                monitors=monitors,
+                active_monitor_index=0,
+            )
         )
-        for cmd in (
-            TRAY_CMD_NAP,
-            TRAY_CMD_FLOOR_ONLY,
-            TRAY_CMD_SIZE_BASE + 2,
-            TRAY_CMD_MONITOR_BASE + 1,
-            TRAY_CMD_RELOAD_CONFIG,
+        for kind, val in (
+            (MenuActionKind.NAP_NOW, None),
+            (MenuActionKind.JUMP_DOWN, None),
+            (MenuActionKind.TOGGLE_PERCHING, False),
+            (MenuActionKind.SET_SCALE, 1.25),
+            (MenuActionKind.SELECT_MONITOR, 1),
+            (MenuActionKind.RELOAD_CONFIG, None),
         ):
-            w_tray._handle_command(cmd)
+            self.assertTrue(w_tray._handle_command(find_id(w_tray.menu_items, kind, val)))
         self.assertEqual(
             wt_events,
-            [("nap",), ("perch", False), ("scale", 1.25), ("mon", 1), ("reload",)],
+            [
+                MenuAction(MenuActionKind.NAP_NOW),
+                MenuAction(MenuActionKind.JUMP_DOWN),
+                MenuAction(MenuActionKind.TOGGLE_PERCHING, False),
+                MenuAction(MenuActionKind.SET_SCALE, 1.25),
+                MenuAction(MenuActionKind.SELECT_MONITOR, 1),
+                MenuAction(MenuActionKind.RELOAD_CONFIG),
+            ],
         )
 
 

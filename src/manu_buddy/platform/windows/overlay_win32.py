@@ -10,7 +10,6 @@ the Taskbar / Alt-Tab.
 from __future__ import annotations
 
 import ctypes
-import json
 import logging
 import math
 from collections import deque
@@ -21,17 +20,29 @@ from typing import Any, Callable, Sequence
 
 from PIL import Image, ImageDraw, ImageFont
 
+from manu_buddy.core.animator import (
+    SpriteManifest,
+    load_manifest as load_sprite_manifest,
+)
+from manu_buddy.core.menu import (
+    MenuAction,
+    MenuActionKind,
+    MenuItem,
+    MenuState,
+    build_menu,
+    index_menu_actions,
+)
 from manu_buddy.core.models import (
     Facing,
     MonitorInfo,
     Particle,
     ParticleKind,
-    PetState,
     Rect,
     RenderFrame,
     ScreenGeometry,
 )
 from manu_buddy.platform.windows import win32_api as w32
+from manu_buddy.platform.windows.menu_win32 import populate_win32_menu
 
 logger = logging.getLogger(__name__)
 
@@ -43,24 +54,7 @@ _DRAG_SAMPLE_WINDOW_S = 0.12
 _DRAG_MAX_RELEASE_IDLE_S = 0.08
 _MAX_THROW_SPEED_PX_S = 2400.0
 _PARTICLE_HALF_EXTENT_PX = 24
-
-_CMD_WAKE = 1001
-_CMD_SNOOZE_CUSTOM = 1002
-_CMD_QUIT = 1003
-_CMD_NAP = 1004
-_CMD_JUMP_WINDOW = 1005
-_CMD_JUMP_DOWN = 1006
-_CMD_FLOOR_ONLY = 1007
-_CMD_RELOAD_CONFIG = 1008
-_CMD_SNOOZE_BASE = 2000
-_CMD_SIZE_BASE = 2100
-_CMD_MONITOR_BASE = 2200
-
-_SIZE_OPTIONS: tuple[tuple[str, float], ...] = (
-    ("Small (75%)", 0.75),
-    ("Medium (100%)", 1.0),
-    ("Large (125%)", 1.25),
-)
+_MAX_SCALED_CACHE_ENTRIES = 256
 
 
 def sort_and_index_monitors(raw_monitors: Sequence[MonitorInfo]) -> list[MonitorInfo]:
@@ -205,10 +199,11 @@ class WindowsOverlayBackend:
         snooze_presets: Sequence[int] | None = None,
     ) -> None:
         self._snooze_presets: tuple[int, ...] = tuple(snooze_presets) if snooze_presets else (15, 30, 60)
+        self._manifest: SpriteManifest | None = None
         self._clips: dict[str, _ClipAssets] = {}
-        self._fallbacks: dict[str, str] = {}
-        self._bgra_cache: dict[tuple[str, int, bool, int, int], bytes] = {}
-        self._rgba_scaled_cache: dict[tuple[str, int, bool, int, int], Image.Image] = {}
+        self._bgra_cache: dict[tuple[str, int, bool, int, int, str], bytes] = {}
+        self._rgba_scaled_cache: dict[tuple[str, int, bool, int, int, str], Image.Image] = {}
+        self._cache_filter: str = "nearest"
 
         self._hwnd: Any = None
         self._class_registered = False
@@ -231,30 +226,18 @@ class WindowsOverlayBackend:
         self._press_pos: tuple[float, float] = (0.0, 0.0)
         self._drag_samples: deque[tuple[float, float, float]] = deque(maxlen=16)
 
-        # Callbacks
+        # Callbacks matching OverlayBackend protocol
         self._on_click: Callable[[float, float], None] | None = None
         self._on_drag_start: Callable[[float, float], None] | None = None
         self._on_drag_move: Callable[[float, float], None] | None = None
         self._on_drag_end: Callable[[float, float, float, float], None] | None = None
-        self._on_snooze: Callable[[int], None] | None = None
-        self._on_wake: Callable[[], None] | None = None
-        self._on_quit: Callable[[], None] | None = None
         self._on_geometry_changed: Callable[[ScreenGeometry], None] | None = None
-        self._on_nap_now: Callable[[], None] | None = None
-        self._on_jump_to_window: Callable[[], None] | None = None
-        self._on_jump_down: Callable[[], None] | None = None
-        self._on_toggle_perching: Callable[[bool], None] | None = None
-        self._on_set_scale: Callable[[float], None] | None = None
-        self._on_select_monitor: Callable[[int], None] | None = None
-        self._on_reload_config: Callable[[], None] | None = None
+        self._on_menu_action: Callable[[MenuAction], None] | None = None
 
-        # Runtime menu state (synced by ManuBuddyApp)
-        self._menu_is_perched: bool = False
-        self._menu_can_jump_to_window: bool = False
-        self._menu_enable_perching: bool = True
-        self._menu_sprite_scale: float = 1.0
-        self._menu_monitors: tuple[MonitorInfo, ...] = ()
-        self._menu_active_monitor_index: int = 0
+        # Declarative menu state (synced by ManuBuddyApp)
+        self._menu_state: MenuState = MenuState(snooze_presets=self._snooze_presets)
+        self._menu_tree: tuple[MenuItem, ...] = build_menu(self._menu_state, surface="overlay")
+        self._menu_actions: dict[int, MenuAction] = index_menu_actions(self._menu_tree)
 
         # Custom snooze modal dialog guard
         self._dialog_open = False
@@ -275,55 +258,29 @@ class WindowsOverlayBackend:
     def set_on_drag_end(self, cb: Callable[[float, float, float, float], None]) -> None:
         self._on_drag_end = cb
 
-    def set_on_snooze(self, cb: Callable[[int], None]) -> None:
-        self._on_snooze = cb
-
-    def set_on_wake(self, cb: Callable[[], None]) -> None:
-        self._on_wake = cb
-
-    def set_on_quit(self, cb: Callable[[], None]) -> None:
-        self._on_quit = cb
-
     def set_on_geometry_changed(self, cb: Callable[[ScreenGeometry], None]) -> None:
         self._on_geometry_changed = cb
 
-    def set_on_nap_now(self, cb: Callable[[], None]) -> None:
-        self._on_nap_now = cb
+    def set_on_menu_action(self, cb: Callable[[MenuAction], None]) -> None:
+        self._on_menu_action = cb
 
-    def set_on_jump_to_window(self, cb: Callable[[], None]) -> None:
-        self._on_jump_to_window = cb
+    def set_menu_state(self, state: MenuState) -> None:
+        if state == self._menu_state:
+            return
+        scale_changed = abs(state.sprite_scale - self._menu_state.sprite_scale) > 1e-4
+        self._menu_state = state
+        self._menu_tree = build_menu(state, surface="overlay")
+        self._menu_actions = index_menu_actions(self._menu_tree)
+        if scale_changed:
+            self._clear_scaled_caches()
 
-    def set_on_jump_down(self, cb: Callable[[], None]) -> None:
-        self._on_jump_down = cb
+    @property
+    def menu_items(self) -> tuple[MenuItem, ...]:
+        return self._menu_tree
 
-    def set_on_toggle_perching(self, cb: Callable[[bool], None]) -> None:
-        self._on_toggle_perching = cb
-
-    def set_on_set_scale(self, cb: Callable[[float], None]) -> None:
-        self._on_set_scale = cb
-
-    def set_on_select_monitor(self, cb: Callable[[int], None]) -> None:
-        self._on_select_monitor = cb
-
-    def set_on_reload_config(self, cb: Callable[[], None]) -> None:
-        self._on_reload_config = cb
-
-    def set_controls_state(
-        self,
-        *,
-        is_perched: bool,
-        can_jump_to_window: bool,
-        enable_perching: bool,
-        sprite_scale: float,
-        monitors: Sequence[MonitorInfo],
-        active_monitor_index: int,
-    ) -> None:
-        self._menu_is_perched = bool(is_perched)
-        self._menu_can_jump_to_window = bool(can_jump_to_window)
-        self._menu_enable_perching = bool(enable_perching)
-        self._menu_sprite_scale = float(sprite_scale)
-        self._menu_monitors = tuple(monitors)
-        self._menu_active_monitor_index = int(active_monitor_index)
+    def _clear_scaled_caches(self) -> None:
+        self._bgra_cache.clear()
+        self._rgba_scaled_cache.clear()
 
     @staticmethod
     def _clamp_work_area(screen_rect: Rect, work_area: Rect | None) -> Rect | None:
@@ -352,50 +309,53 @@ class WindowsOverlayBackend:
 
     def load_manifest(self, manifest_path: str) -> None:
         path = Path(manifest_path).resolve()
-        data = json.loads(path.read_text(encoding="utf-8"))
-        base_dir = path.parent
+        manifest = load_sprite_manifest(path)
+        base_dir = manifest.base_dir or path.parent
 
+        self._manifest = manifest
         self._clips.clear()
-        self._bgra_cache.clear()
-        self._rgba_scaled_cache.clear()
-        self._fallbacks = {
-            str(k): str(v) for k, v in (data.get("fallbacks") or {}).items()
-        }
+        self._clear_scaled_caches()
 
-        for clip_name, meta in (data.get("clips") or {}).items():
+        for clip_name, spec in manifest.clips.items():
             normal_frames: list[Image.Image] = []
             flipped_frames: list[Image.Image] = []
-            directional = bool(meta.get("directional", False))
-            for rel in meta.get("frames") or ():
+            for rel in spec.frames:
                 frame_file = base_dir / rel
-                with Image.open(frame_file) as raw:
-                    rgba = raw.convert("RGBA")
+                if not frame_file.is_file():
+                    logger.warning("Missing sprite frame %s for clip %r", frame_file, clip_name)
+                    continue
+                try:
+                    with Image.open(frame_file) as raw:
+                        rgba = raw.convert("RGBA")
+                except Exception as exc:
+                    logger.warning("Failed to decode PNG %s: %s", frame_file, exc)
+                    continue
                 normal_frames.append(rgba)
                 flipped_frames.append(
-                    rgba.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if directional else rgba
+                    rgba.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if spec.directional else rgba
                 )
             if normal_frames:
-                self._clips[str(clip_name)] = _ClipAssets(
+                self._clips[clip_name] = _ClipAssets(
                     rgba_normal=normal_frames,
                     rgba_flipped=flipped_frames,
-                    directional=directional,
+                    directional=spec.directional,
                 )
 
     def _resolve_clip(self, clip_name: str) -> tuple[str, _ClipAssets] | None:
-        visited: set[str] = set()
-        name = clip_name
-        while name not in self._clips:
-            if name in visited or name not in self._fallbacks:
-                break
-            visited.add(name)
-            name = self._fallbacks[name]
-        clip = self._clips.get(name)
-        if clip is not None:
-            return (name, clip)
-        if self._clips:
-            first_name = next(iter(self._clips))
-            return (first_name, self._clips[first_name])
-        return None
+        if not self._clips:
+            return None
+        direct = self._clips.get(clip_name)
+        if direct is not None:
+            return (clip_name, direct)
+        if self._manifest is not None:
+            resolved_name = self._manifest.resolve_clip(clip_name).name
+            resolved = self._clips.get(resolved_name)
+            if resolved is not None:
+                return (resolved_name, resolved)
+        if "idle_sit" in self._clips:
+            return ("idle_sit", self._clips["idle_sit"])
+        first_name = next(iter(self._clips))
+        return (first_name, self._clips[first_name])
 
     def _get_scaled_rgba(
         self,
@@ -404,6 +364,7 @@ class WindowsOverlayBackend:
         facing: Facing,
         width: int,
         height: int,
+        render_filter: str = "nearest",
     ) -> Image.Image | None:
         resolved = self._resolve_clip(clip_name)
         if resolved is None:
@@ -411,7 +372,14 @@ class WindowsOverlayBackend:
         actual_name, clip = resolved
         idx = frame_index % len(clip.rgba_normal)
         use_flip = clip.directional and facing == Facing.LEFT
-        key = (actual_name, idx, use_flip, width, height)
+        filt = "nearest" if render_filter == "nearest" else "smooth"
+        if filt != self._cache_filter:
+            self._clear_scaled_caches()
+            self._cache_filter = filt
+        if len(self._rgba_scaled_cache) >= _MAX_SCALED_CACHE_ENTRIES:
+            self._clear_scaled_caches()
+
+        key = (actual_name, idx, use_flip, width, height, filt)
         cached = self._rgba_scaled_cache.get(key)
         if cached is not None:
             return cached
@@ -419,7 +387,10 @@ class WindowsOverlayBackend:
         if src.size == (width, height):
             img = src
         else:
-            img = src.resize((width, height), Image.Resampling.LANCZOS)
+            resampling = (
+                Image.Resampling.NEAREST if filt == "nearest" else Image.Resampling.LANCZOS
+            )
+            img = src.resize((width, height), resampling)
         self._rgba_scaled_cache[key] = img
         return img
 
@@ -430,6 +401,7 @@ class WindowsOverlayBackend:
         facing: Facing,
         width: int,
         height: int,
+        render_filter: str = "nearest",
     ) -> bytes | None:
         resolved = self._resolve_clip(clip_name)
         if resolved is None:
@@ -437,11 +409,18 @@ class WindowsOverlayBackend:
         actual_name, clip = resolved
         idx = frame_index % len(clip.rgba_normal)
         use_flip = clip.directional and facing == Facing.LEFT
-        key = (actual_name, idx, use_flip, width, height)
+        filt = "nearest" if render_filter == "nearest" else "smooth"
+        if filt != self._cache_filter:
+            self._clear_scaled_caches()
+            self._cache_filter = filt
+        if len(self._bgra_cache) >= _MAX_SCALED_CACHE_ENTRIES:
+            self._clear_scaled_caches()
+
+        key = (actual_name, idx, use_flip, width, height, filt)
         cached = self._bgra_cache.get(key)
         if cached is not None:
             return cached
-        img = self._get_scaled_rgba(actual_name, idx, facing, width, height)
+        img = self._get_scaled_rgba(actual_name, idx, facing, width, height, filt)
         if img is None:
             return None
         bgra = w32.pil_rgba_to_premultiplied_bgra(img)
@@ -681,7 +660,12 @@ class WindowsOverlayBackend:
             win_w = sprite_w
             win_h = sprite_h
             bgra = self._get_premultiplied_bgra(
-                frame.clip_name, frame.frame_index, frame.facing, sprite_w, sprite_h
+                frame.clip_name,
+                frame.frame_index,
+                frame.facing,
+                sprite_w,
+                sprite_h,
+                frame.render_filter,
             )
             if bgra is None:
                 return
@@ -689,7 +673,12 @@ class WindowsOverlayBackend:
             win_x, win_y, win_w, win_h = compute_layered_bounds(frame)
             canvas = Image.new("RGBA", (win_w, win_h), (0, 0, 0, 0))
             sprite_img = self._get_scaled_rgba(
-                frame.clip_name, frame.frame_index, frame.facing, sprite_w, sprite_h
+                frame.clip_name,
+                frame.frame_index,
+                frame.facing,
+                sprite_w,
+                sprite_h,
+                frame.render_filter,
             )
             if sprite_img is not None:
                 px = int(round(frame.x)) - win_x
@@ -814,59 +803,8 @@ class WindowsOverlayBackend:
         hmenu = w32.user32.CreatePopupMenu()
         if not hmenu:
             return
-        submenus: list[Any] = []
         try:
-            is_snoozing = (
-                self._last_frame is not None and self._last_frame.state == PetState.SNOOZING
-            )
-            if is_snoozing:
-                w32.user32.AppendMenuW(hmenu, w32.MF_STRING, _CMD_WAKE, "Wake Manu Now")
-                w32.user32.AppendMenuW(hmenu, w32.MF_SEPARATOR, 0, None)
-
-            w32.user32.AppendMenuW(hmenu, w32.MF_STRING, _CMD_NAP, "Take a Nap")
-            if self._menu_is_perched:
-                w32.user32.AppendMenuW(hmenu, w32.MF_STRING, _CMD_JUMP_DOWN, "Jump Down")
-            elif self._menu_can_jump_to_window:
-                w32.user32.AppendMenuW(hmenu, w32.MF_STRING, _CMD_JUMP_WINDOW, "Jump to Window")
-
-            floor_flags = w32.MF_STRING | (0 if self._menu_enable_perching else w32.MF_CHECKED)
-            w32.user32.AppendMenuW(hmenu, floor_flags, _CMD_FLOOR_ONLY, "Floor Only (No Perching)")
-
-            size_menu = w32.user32.CreatePopupMenu()
-            if size_menu:
-                submenus.append(size_menu)
-                for idx, (label, scale_val) in enumerate(_SIZE_OPTIONS):
-                    flags = w32.MF_STRING | (
-                        w32.MF_CHECKED if abs(self._menu_sprite_scale - scale_val) < 0.08 else 0
-                    )
-                    w32.user32.AppendMenuW(size_menu, flags, _CMD_SIZE_BASE + idx, label)
-                w32.user32.AppendMenuW(hmenu, w32.MF_POPUP, int(size_menu), "Size")
-
-            if len(self._menu_monitors) > 1:
-                mon_menu = w32.user32.CreatePopupMenu()
-                if mon_menu:
-                    submenus.append(mon_menu)
-                    for mon in self._menu_monitors:
-                        flags = w32.MF_STRING | (
-                            w32.MF_CHECKED if mon.index == self._menu_active_monitor_index else 0
-                        )
-                        w32.user32.AppendMenuW(
-                            mon_menu, flags, _CMD_MONITOR_BASE + mon.index, mon.name
-                        )
-                    w32.user32.AppendMenuW(hmenu, w32.MF_POPUP, int(mon_menu), "Monitor")
-
-            w32.user32.AppendMenuW(hmenu, w32.MF_SEPARATOR, 0, None)
-            for idx, minutes in enumerate(self._snooze_presets):
-                w32.user32.AppendMenuW(
-                    hmenu,
-                    w32.MF_STRING,
-                    _CMD_SNOOZE_BASE + idx,
-                    f"Snooze {minutes} min",
-                )
-            w32.user32.AppendMenuW(hmenu, w32.MF_STRING, _CMD_SNOOZE_CUSTOM, "Custom snooze...")
-            w32.user32.AppendMenuW(hmenu, w32.MF_SEPARATOR, 0, None)
-            w32.user32.AppendMenuW(hmenu, w32.MF_STRING, _CMD_RELOAD_CONFIG, "Reload Config")
-            w32.user32.AppendMenuW(hmenu, w32.MF_STRING, _CMD_QUIT, "Quit Manu")
+            populate_win32_menu(hmenu, self._menu_tree)
 
             # Required by Win32 TrackPopupMenu so clicking outside closes the menu
             w32.user32.SetForegroundWindow(self._hwnd)
@@ -885,43 +823,17 @@ class WindowsOverlayBackend:
         finally:
             w32.user32.DestroyMenu(hmenu)
 
-    def _handle_menu_command(self, cmd: int) -> None:
+    def _handle_menu_command(self, cmd: int) -> bool:
         if cmd == 0:
-            return
-        if cmd == _CMD_WAKE:
-            if self._on_wake is not None:
-                self._on_wake()
-        elif cmd == _CMD_NAP:
-            if self._on_nap_now is not None:
-                self._on_nap_now()
-        elif cmd == _CMD_JUMP_WINDOW:
-            if self._on_jump_to_window is not None:
-                self._on_jump_to_window()
-        elif cmd == _CMD_JUMP_DOWN:
-            if self._on_jump_down is not None:
-                self._on_jump_down()
-        elif cmd == _CMD_FLOOR_ONLY:
-            if self._on_toggle_perching is not None:
-                self._on_toggle_perching(not self._menu_enable_perching)
-        elif cmd == _CMD_RELOAD_CONFIG:
-            if self._on_reload_config is not None:
-                self._on_reload_config()
-        elif cmd == _CMD_SNOOZE_CUSTOM:
+            return False
+        action = self._menu_actions.get(cmd)
+        if action is None:
+            return False
+        if self._on_menu_action is not None:
+            self._on_menu_action(action)
+        elif action.kind == MenuActionKind.SNOOZE_CUSTOM:
             self.show_custom_snooze_dialog()
-        elif cmd == _CMD_QUIT:
-            if self._on_quit is not None:
-                self._on_quit()
-        elif _CMD_SIZE_BASE <= cmd < _CMD_SIZE_BASE + len(_SIZE_OPTIONS):
-            if self._on_set_scale is not None:
-                self._on_set_scale(_SIZE_OPTIONS[cmd - _CMD_SIZE_BASE][1])
-        elif cmd >= _CMD_MONITOR_BASE and self._menu_monitors:
-            mon_idx = cmd - _CMD_MONITOR_BASE
-            if any(m.index == mon_idx for m in self._menu_monitors) and self._on_select_monitor is not None:
-                self._on_select_monitor(mon_idx)
-        elif _CMD_SNOOZE_BASE <= cmd < _CMD_SNOOZE_BASE + len(self._snooze_presets):
-            minutes = self._snooze_presets[cmd - _CMD_SNOOZE_BASE]
-            if self._on_snooze is not None:
-                self._on_snooze(minutes)
+        return True
 
     # ------------------------------------------------------------------
     # Native Win32 Custom Snooze dialog (zero tkinter dependency)
@@ -933,8 +845,8 @@ class WindowsOverlayBackend:
         self._dialog_open = True
         try:
             minutes = self._run_snooze_input_dialog()
-            if minutes is not None and minutes > 0 and self._on_snooze is not None:
-                self._on_snooze(minutes)
+            if minutes is not None and minutes > 0 and self._on_menu_action is not None:
+                self._on_menu_action(MenuAction(MenuActionKind.SNOOZE, minutes))
         finally:
             self._dialog_open = False
 

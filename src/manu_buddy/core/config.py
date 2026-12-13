@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 import logging
 import os
 from pathlib import Path
+import re
 import sys
 import tomllib
 from typing import Any
@@ -27,6 +29,7 @@ DEFAULT_ALWAYS_ALLOW_APPS: tuple[str, ...] = (
 
 DEFAULT_SNOOZE_PRESETS_MINUTES: tuple[int, ...] = (15, 30, 60)
 DEFAULT_CALM_APPS: tuple[str, ...] = ()
+VALID_RENDER_FILTERS: frozenset[str] = frozenset({"auto", "nearest", "smooth"})
 
 
 @dataclass(frozen=True)
@@ -41,6 +44,8 @@ class GameDetectionConfig:
 @dataclass(frozen=True)
 class AppConfig:
     sprite_scale: float = 1.0
+    sprite_pack: str = "default"
+    render_filter: str = "auto"
     enable_perching: bool = True
     monitor_index: int = 0
     enable_circadian_rhythm: bool = True
@@ -112,6 +117,22 @@ def _as_snooze_presets(value: Any, default: tuple[int, ...]) -> tuple[int, ...]:
     return presets if presets else default
 
 
+def _as_non_empty_str(value: Any, default: str) -> str:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped:
+            return stripped
+    return default
+
+
+def _as_render_filter(value: Any, default: str) -> str:
+    if isinstance(value, str):
+        norm = value.strip().lower()
+        if norm in VALID_RENDER_FILTERS:
+            return norm
+    return default
+
+
 def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
     """Parse a raw TOML dictionary into an AppConfig with safe defaults."""
     defaults = AppConfig()
@@ -156,6 +177,8 @@ def parse_config_dict(raw: dict[str, Any]) -> AppConfig:
 
     return AppConfig(
         sprite_scale=_as_positive_float(raw.get("sprite_scale"), defaults.sprite_scale),
+        sprite_pack=_as_non_empty_str(raw.get("sprite_pack"), defaults.sprite_pack),
+        render_filter=_as_render_filter(raw.get("render_filter"), defaults.render_filter),
         enable_perching=_as_bool(raw.get("enable_perching"), defaults.enable_perching),
         monitor_index=_as_non_negative_int(raw.get("monitor_index"), defaults.monitor_index),
         enable_circadian_rhythm=_as_bool(
@@ -208,6 +231,13 @@ def render_default_config_toml() -> str:
         "\n"
         "# Scale multiplier applied to Manu's sprites (1.0 = native 128px base height).\n"
         f"sprite_scale = {cfg.sprite_scale}\n"
+        "\n"
+        "# Active sprite pack ID (\"default\" or a folder under packs/<pack_id>/manifest.json).\n"
+        f"sprite_pack = {_toml_str(cfg.sprite_pack)}\n"
+        "\n"
+        "# Sprite scaling filter: \"auto\" (nearest at integer scales, smooth at fractional scales),\n"
+        "# \"nearest\" (always crisp pixel edges), or \"smooth\" (always bilinear/Lanczos).\n"
+        f"render_filter = {_toml_str(cfg.render_filter)}\n"
         "\n"
         "# Allow Manu to jump onto and perch on top of active desktop windows.\n"
         f"enable_perching = {_toml_bool(cfg.enable_perching)}\n"
@@ -272,3 +302,85 @@ def load_config(path: str | Path | None = None) -> AppConfig:
     if not isinstance(raw, dict):
         return AppConfig()
     return parse_config_dict(raw)
+
+
+def _format_toml_scalar(value: Any) -> str:
+    if isinstance(value, bool):
+        return _toml_bool(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return f"{value:g}" if value != int(value) else f"{value:.1f}"
+    if isinstance(value, str):
+        return _toml_str(value)
+    raise TypeError(f"Unsupported TOML scalar type: {type(value).__name__}")
+
+
+def save_config_updates(
+    updates: Mapping[str, Any],
+    path: str | Path | None = None,
+) -> Path | None:
+    """Persist top-level scalar preference updates into ``config.toml`` preserving comments.
+
+    If ``config.toml`` does not yet exist, initializes it from the default template
+    before applying ``updates``. Returns the written path, or None on I/O failure.
+    """
+    if not updates:
+        return None
+    config_path = Path(path).expanduser() if path is not None else default_config_path()
+    try:
+        if config_path.is_file():
+            text = config_path.read_text(encoding="utf-8")
+        else:
+            config_path.parent.mkdir(parents=True, exist_ok=True)
+            text = render_default_config_toml()
+
+        lines = text.splitlines(keepends=True)
+        in_top_level = True
+        first_table_idx: int | None = None
+        remaining = {str(k): _format_toml_scalar(v) for k, v in updates.items()}
+
+        key_patterns = {
+            key: re.compile(rf"^(\s*{re.escape(key)}\s*=\s*)([^#\r\n]*)(.*)$")
+            for key in remaining
+        }
+
+        out_lines: list[str] = []
+        for idx, line in enumerate(lines):
+            stripped = line.strip()
+            if stripped.startswith("[") and not stripped.startswith("[["):
+                if first_table_idx is None:
+                    first_table_idx = len(out_lines)
+                in_top_level = False
+
+            replaced = False
+            if in_top_level and remaining:
+                for key in list(remaining.keys()):
+                    match = key_patterns[key].match(line.rstrip("\r\n"))
+                    if match:
+                        newline = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+                        prefix, _old_val, suffix = match.groups()
+                        suffix_part = f" {suffix.lstrip()}" if suffix.strip() else ""
+                        out_lines.append(f"{prefix}{remaining.pop(key)}{suffix_part}{newline}")
+                        replaced = True
+                        break
+            if not replaced:
+                out_lines.append(line)
+
+        if remaining:
+            insert_lines = [f"{key} = {val}\n" for key, val in remaining.items()]
+            if first_table_idx is not None:
+                if first_table_idx > 0 and out_lines[first_table_idx - 1].strip():
+                    insert_lines.append("\n")
+                out_lines[first_table_idx:first_table_idx] = insert_lines
+            else:
+                if out_lines and not out_lines[-1].endswith("\n"):
+                    out_lines[-1] += "\n"
+                out_lines.extend(insert_lines)
+
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        config_path.write_text("".join(out_lines), encoding="utf-8")
+        return config_path
+    except OSError as exc:
+        _LOGGER.warning("Failed to save config updates to %s: %s", config_path, exc)
+        return None

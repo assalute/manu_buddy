@@ -16,7 +16,9 @@ from unittest import mock
 from manu_buddy import __main__ as cli_main
 from manu_buddy.app import ManuBuddyApp
 from manu_buddy.core.config import AppConfig, load_config
+from manu_buddy.core.menu import MenuAction, MenuActionKind, MenuState
 from manu_buddy.core.models import (
+    MonitorInfo,
     PetState,
     Rect,
     RenderFrame,
@@ -82,6 +84,8 @@ class _FakeOverlay:
         self.frames: list[RenderFrame] = []
         self.work_area: Rect | None = None
         self.closed: bool = False
+        self.custom_snooze_opened: int = 0
+        self.menu_states: list[MenuState] = []
         self.geometry = ScreenGeometry(
             screen=Rect(0.0, 0.0, 1920.0, 1080.0),
             work_area=Rect(0.0, 0.0, 1920.0, 1040.0),
@@ -90,9 +94,8 @@ class _FakeOverlay:
         self.on_drag_start: Callable[[float, float], None] | None = None
         self.on_drag_move: Callable[[float, float], None] | None = None
         self.on_drag_end: Callable[[float, float, float, float], None] | None = None
-        self.on_snooze: Callable[[int], None] | None = None
-        self.on_wake: Callable[[], None] | None = None
-        self.on_quit: Callable[[], None] | None = None
+        self.on_geometry_changed: Callable[[ScreenGeometry], None] | None = None
+        self.on_menu_action: Callable[[MenuAction], None] | None = None
 
     def load_manifest(self, manifest_path: str) -> None:
         self.manifest_loaded = manifest_path
@@ -103,8 +106,27 @@ class _FakeOverlay:
     def get_screen_geometry(self) -> ScreenGeometry:
         return self.geometry
 
+    def list_monitors(self) -> list[MonitorInfo]:
+        return [MonitorInfo(0, "Monitor 1", self.geometry.screen, self.geometry.work_area, 1.0, True)]
+
+    def get_selected_monitor_index(self) -> int:
+        return 0
+
+    def set_monitor(self, index: int) -> ScreenGeometry:
+        del index
+        return self.geometry
+
     def set_work_area(self, work_area: Rect | None) -> None:
         self.work_area = work_area
+
+    def set_menu_state(self, state: MenuState) -> None:
+        self.menu_states.append(state)
+
+    def set_on_menu_action(self, cb: Callable[[MenuAction], None]) -> None:
+        self.on_menu_action = cb
+
+    def show_custom_snooze_dialog(self) -> None:
+        self.custom_snooze_opened += 1
 
     def set_on_click(self, cb: Callable[[float, float], None]) -> None:
         self.on_click = cb
@@ -118,14 +140,8 @@ class _FakeOverlay:
     def set_on_drag_end(self, cb: Callable[[float, float, float, float], None]) -> None:
         self.on_drag_end = cb
 
-    def set_on_snooze(self, cb: Callable[[int], None]) -> None:
-        self.on_snooze = cb
-
-    def set_on_wake(self, cb: Callable[[], None]) -> None:
-        self.on_wake = cb
-
-    def set_on_quit(self, cb: Callable[[], None]) -> None:
-        self.on_quit = cb
+    def set_on_geometry_changed(self, cb: Callable[[ScreenGeometry], None]) -> None:
+        self.on_geometry_changed = cb
 
     def close(self) -> None:
         self.closed = True
@@ -140,6 +156,9 @@ class _FakeWindowTracker:
     def start(self, on_change: Callable[[WindowSnapshot | None, Rect | None], None]) -> None:
         self.started = True
         self.callback = on_change
+
+    def get_visible_windows(self) -> tuple[WindowSnapshot, ...]:
+        return ()
 
     def stop(self) -> None:
         self.stopped = True
@@ -160,6 +179,9 @@ class _FakeGameDetector:
     def update_active_window(self, window: WindowSnapshot | None) -> None:
         self.seen_windows.append(window)
 
+    def update_config(self, config: Any) -> None:
+        del config
+
     def is_gaming(self) -> bool:
         return self._gaming
 
@@ -176,22 +198,22 @@ class _FakeTray:
     def __init__(self) -> None:
         self.started = False
         self.stopped = False
-        self.snoozing_history: list[bool] = []
-        self.on_wake: Callable[[], None] | None = None
-        self.on_snooze: Callable[[int], None] | None = None
-        self.on_quit: Callable[[], None] | None = None
+        self.menu_states: list[MenuState] = []
+        self.on_activate: Callable[[], None] | None = None
+        self.on_menu_action: Callable[[MenuAction], None] | None = None
 
-    def set_on_wake(self, cb: Callable[[], None]) -> None:
-        self.on_wake = cb
+    @property
+    def snoozing_history(self) -> list[bool]:
+        return [s.is_snoozing for s in self.menu_states]
 
-    def set_on_snooze(self, cb: Callable[[int], None]) -> None:
-        self.on_snooze = cb
+    def set_on_activate(self, cb: Callable[[], None]) -> None:
+        self.on_activate = cb
 
-    def set_on_quit(self, cb: Callable[[], None]) -> None:
-        self.on_quit = cb
+    def set_on_menu_action(self, cb: Callable[[MenuAction], None]) -> None:
+        self.on_menu_action = cb
 
-    def set_snoozing(self, snoozing: bool) -> None:
-        self.snoozing_history.append(snoozing)
+    def set_menu_state(self, state: MenuState) -> None:
+        self.menu_states.append(state)
 
     def start(self) -> None:
         self.started = True
@@ -264,11 +286,11 @@ class TestManuBuddyAppIntegration(unittest.TestCase):
         app, overlay, _tracker, _detector, tray, clock, sched = self._build_app()
         app.start()
         assert app.engine is not None
-        assert overlay.on_snooze is not None
-        assert tray.on_wake is not None
+        assert overlay.on_menu_action is not None
+        assert tray.on_activate is not None
 
         # Start 15-minute snooze -> SNOOZE_EXIT (active motion FPS)
-        overlay.on_snooze(15)
+        overlay.on_menu_action(MenuAction(MenuActionKind.SNOOZE, 15))
         self.assertEqual(app.engine.state, PetState.SNOOZE_EXIT)
         self.assertTrue(app.is_tick_running)
         self.assertGreaterEqual(app.tick_fps, 60)
@@ -292,7 +314,7 @@ class TestManuBuddyAppIntegration(unittest.TestCase):
         self.assertEqual(tray.snoozing_history[-1], True)
 
         # Wake via tray -> cancels snooze timer, enters SNOOZE_RETURN, restarts ticks
-        tray.on_wake()
+        tray.on_activate()
         self.assertEqual(app.engine.state, PetState.SNOOZE_RETURN)
         self.assertTrue(overlay.frames[-1].visible)
         self.assertTrue(app.is_tick_running)
@@ -305,9 +327,9 @@ class TestManuBuddyAppIntegration(unittest.TestCase):
         app, overlay, _tracker, _detector, tray, clock, sched = self._build_app()
         app.start()
         assert app.engine is not None
-        assert tray.on_snooze is not None
+        assert tray.on_menu_action is not None
 
-        tray.on_snooze(1)
+        tray.on_menu_action(MenuAction(MenuActionKind.SNOOZE, 1))
         for _ in range(300):
             if app.engine.state == PetState.SNOOZING:
                 break
@@ -361,8 +383,8 @@ class TestManuBuddyAppIntegration(unittest.TestCase):
         self.assertFalse(tray.started)
         self.assertTrue(detector.started)
 
-        assert overlay.on_quit is not None
-        overlay.on_quit()
+        assert overlay.on_menu_action is not None
+        overlay.on_menu_action(MenuAction(MenuActionKind.QUIT))
 
         self.assertFalse(app.is_tick_running)
         self.assertEqual(len(sched.ms_timers), 0)
@@ -412,14 +434,14 @@ class TestManuBuddyAppIntegration(unittest.TestCase):
         app, overlay, tracker, _detector, _tray, clock, sched = self._build_app()
         app.start()
         assert app.engine is not None
-        assert overlay.on_snooze is not None
+        assert overlay.on_menu_action is not None
 
         # Secondary activation while active should be a safe no-op.
         app._on_activate(platform_app=None)
         self.assertTrue(tracker.started)
 
         # Put Manu into SNOOZING.
-        overlay.on_snooze(15)
+        overlay.on_menu_action(MenuAction(MenuActionKind.SNOOZE, 15))
         for _ in range(300):
             if app.engine.state == PetState.SNOOZING:
                 break
@@ -438,55 +460,17 @@ class TestManuBuddyAppIntegration(unittest.TestCase):
 
     def test_tray_custom_snooze_and_periodic_remaining_seconds_updates(self) -> None:
         """Tray wires custom snooze dialog and receives periodic remaining_seconds updates."""
-        custom_opened: list[bool] = []
-        snooze_calls: list[tuple[bool, float | None]] = []
-
-        class _RichOverlay(_FakeOverlay):
-            def show_custom_snooze_dialog(self) -> None:
-                custom_opened.append(True)
-
-        class _RichTray(_FakeTray):
-            def __init__(self) -> None:
-                super().__init__()
-                self.on_snooze_custom: Callable[[], None] | None = None
-
-            def set_on_snooze_custom(self, cb: Callable[[], None]) -> None:
-                self.on_snooze_custom = cb
-
-            def set_snoozing(self, snoozing: bool, remaining_seconds: float | None = None) -> None:
-                super().set_snoozing(snoozing)
-                snooze_calls.append((snoozing, remaining_seconds))
-
-        overlay = _RichOverlay()
-        tracker = _FakeWindowTracker()
-        detector = _FakeGameDetector()
-        tray = _RichTray()
-        clock = _FakeClock()
-        sched = _FakeScheduler()
-
-        app = ManuBuddyApp(
-            config=AppConfig(),
-            backends=PlatformBackends(
-                overlay=overlay,
-                window_tracker=tracker,
-                game_detector=detector,
-                tray=tray,
-            ),
-            seed=42,
-            schedule_ms=sched.schedule_ms,
-            schedule_seconds=sched.schedule_seconds,
-            cancel_source=sched.cancel,
-            monotonic=clock,
-        )
+        app, overlay, _tracker, _detector, tray, clock, sched = self._build_app()
         app.start()
         assert app.engine is not None
-        assert tray.on_snooze_custom is not None
-        tray.on_snooze_custom()
-        self.assertEqual(custom_opened, [True])
+        assert tray.on_menu_action is not None
+        assert overlay.on_menu_action is not None
+
+        tray.on_menu_action(MenuAction(MenuActionKind.SNOOZE_CUSTOM))
+        self.assertEqual(overlay.custom_snooze_opened, 1)
 
         # Start 5-minute snooze (300s) -> enters SNOOZING with 30s refresh timer.
-        assert overlay.on_snooze is not None
-        overlay.on_snooze(5)
+        overlay.on_menu_action(MenuAction(MenuActionKind.SNOOZE, 5))
         for _ in range(300):
             if app.engine.state == PetState.SNOOZING:
                 break
@@ -497,19 +481,16 @@ class TestManuBuddyAppIntegration(unittest.TestCase):
         self.assertEqual(len(sched.sec_timers), 1)
         delay_s, _ = next(iter(sched.sec_timers.values()))
         self.assertEqual(delay_s, 30)
-        self.assertTrue(snooze_calls[-1][0])
-        self.assertIsNotNone(snooze_calls[-1][1])
-        first_rem = snooze_calls[-1][1]
-        assert first_rem is not None
+        self.assertTrue(tray.menu_states[-1].is_snoozing)
+        first_rem = tray.menu_states[-1].snooze_remaining_seconds
         self.assertGreater(first_rem, 250.0)
 
         # Advance 30s and fire periodic refresh timer -> stays SNOOZING and updates remaining_seconds.
         clock.advance(30.0)
         sched.fire_sec_timer()
         self.assertEqual(app.engine.state, PetState.SNOOZING)
-        self.assertTrue(snooze_calls[-1][0])
-        second_rem = snooze_calls[-1][1]
-        assert second_rem is not None
+        self.assertTrue(tray.menu_states[-1].is_snoozing)
+        second_rem = tray.menu_states[-1].snooze_remaining_seconds
         self.assertLess(second_rem, first_rem)
 
         app.shutdown()
