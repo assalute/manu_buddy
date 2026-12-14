@@ -12,15 +12,21 @@
         "walk/frame_03.png",
         "walk/frame_04.png",
         "walk/frame_05.png",
-        "walk/frame_06.png"
+        "walk/frame_06.png",
+        "walk/frame_07.png",
+        "walk/frame_08.png",
+        "walk/frame_09.png",
+        "walk/frame_10.png",
+        "walk/frame_11.png",
+        "walk/frame_12.png"
       ],
-      "fps": 8,
+      "fps": 12,
       "loop": true,
       "directional": true,
-      "canvas_width": 158,
-      "canvas_height": 108,
-      "anchor_x": 83,
-      "anchor_y": 108
+      "canvas_width": 164,
+      "canvas_height": 134,
+      "anchor_x": 88,
+      "anchor_y": 134
     },
     "idle_sit": {
       "frames": [
@@ -248,24 +254,24 @@
       ],
       "fps": 10,
       "loop": false,
-      "directional": true,
-      "canvas_width": 174,
-      "canvas_height": 152,
-      "anchor_x": 80,
-      "anchor_y": 152,
+      "directional": false,
+      "canvas_width": 176,
+      "canvas_height": 156,
+      "anchor_x": 85,
+      "anchor_y": 156,
       "frame_durations": [
         0.12,
         0.12,
         0.13,
-        0.14,
-        0.18,
-        0.55,
+        0.15,
+        0.4,
         0.65,
-        0.3,
+        0.6,
         0.16,
         0.26,
+        0.15,
         0.14,
-        0.15
+        0.14
       ]
     },
     "yawn": {

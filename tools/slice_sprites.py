@@ -81,16 +81,16 @@ class ClipSpec:
     frame_durations: tuple[float, ...] | None = None
 
 
-# Linger comfortably in the deep "down" stretch (Frames 6-8) and arched recovery (Frame 10)
+# Linger comfortably in the deep "down" stretch (Frames 5-7) and arched recovery (Frame 9)
 STRETCH_FRAME_DURATIONS: tuple[float, ...] = (
-    0.12, 0.12, 0.13, 0.14, 0.18,
-    0.55, 0.65, 0.30,
-    0.16, 0.26, 0.14, 0.15,
+    0.12, 0.12, 0.13, 0.15,
+    0.40, 0.65, 0.60,
+    0.16, 0.26, 0.15, 0.14, 0.14,
 )
 
 
 CLIP_SPECS: tuple[ClipSpec, ...] = (
-    ClipSpec("walk", "walking_new", 8, True, True, None, "match_walk_height", "bottom", "centroid"),
+    ClipSpec("walk", "walking_new", 12, True, True, None, "match_idle_height", "bottom", "centroid"),
     ClipSpec("idle_sit", "sitting_and_idle_new", 5, True, False, None, "base", "bottom", "head_centroid"),
     # Skip raw_frames[0] (glitched opposite-paw pose); cycle right-paw ready -> lick -> lick -> cheek -> eye -> cheek
     ClipSpec("groom", "grooming_new", 6, True, False, (5, 1, 2, 3, 4, 3), "match_idle_height", "bottom", "centroid"),
@@ -108,9 +108,9 @@ CLIP_SPECS: tuple[ClipSpec, ...] = (
         "stretching_new",
         10,
         False,
-        True,
+        False,
         None,
-        "match_walk_width",
+        "match_idle_height",
         "bottom",
         "centroid",
         frame_durations=STRETCH_FRAME_DURATIONS,
@@ -692,17 +692,6 @@ def run_pipeline(
             selected = list(raw_frames[split_at:])
         elif spec.frame_indices is not None:
             selected = [raw_frames[i] for i in spec.frame_indices if i < len(raw_frames)]
-        elif spec.name == "walk" and len(raw_frames) == 8:
-            # Complete 6-frame anatomical walk cycle from the 2x4 walking_new sheet
-            # (drops duplicate mid-stance frames 5 & 7):
-            # 02 (hind fwd plant, front curled) -> 08 (hind vertical, front reach) ->
-            # 03 (hind push back, front air reach) -> 04 (hind rear toe-off, front plant) ->
-            # 01 (hind lift, front under chest) -> 06 (hind lifted swing fwd under belly).
-            selected = [raw_frames[i] for i in (1, 7, 2, 3, 0, 5)]
-        elif spec.name == "walk" and len(raw_frames) == 12:
-            # Curated monotonic 8-frame gait order from the 2x6 walking_new sheet:
-            # smooth continuous hind-paw push (65->54->49->41->36->35->29) + front-paw lift/reach/plant.
-            selected = [raw_frames[i] for i in (1, 8, 5, 6, 11, 3, 9, 4)]
         elif spec.name == "walk" and drop_walk_tail_dip and len(raw_frames) == 6:
             selected = [raw_frames[i] for i in (0, 1, 2, 4, 5)]
         else:

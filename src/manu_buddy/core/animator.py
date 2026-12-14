@@ -176,7 +176,7 @@ def _make_default_clip(
 def default_manifest() -> SpriteManifest:
     """Return a built-in manifest covering all 12 canonical clips."""
     clips = {
-        "walk": _make_default_clip("walk", 6, 8.0, True, True, 160, 128),
+        "walk": _make_default_clip("walk", 12, 12.0, True, True, 160, 128),
         "idle_sit": _make_default_clip("idle_sit", 6, 5.0, True, False, 140, 128),
         "groom": _make_default_clip("groom", 6, 6.0, True, False, 140, 128),
         "sleep": _make_default_clip("sleep", 6, 3.0, True, False, 160, 128),
@@ -188,13 +188,13 @@ def default_manifest() -> SpriteManifest:
             12,
             10.0,
             False,
-            True,
+            False,
             174,
-            152,
+            156,
             frame_durations=(
-                0.12, 0.12, 0.13, 0.14, 0.18,
-                0.55, 0.65, 0.30,
-                0.16, 0.26, 0.14, 0.15,
+                0.12, 0.12, 0.13, 0.15,
+                0.40, 0.65, 0.60,
+                0.16, 0.26, 0.15, 0.14, 0.14,
             ),
         ),
         "yawn": _make_default_clip("yawn", 12, 10.0, False, False, 140, 128),

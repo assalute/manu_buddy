@@ -68,6 +68,7 @@ DEFAULT_STATE_POSE_FAMILY: dict[PetState, str] = {
     PetState.PERCHED_IDLE: "sit",
     PetState.GROOMING: "sit",
     PetState.MEOWING: "sit",
+    PetState.STRETCHING: "sit",
     PetState.YAWNING: "sit",
     PetState.REACT_HAPPY: "sit",
     PetState.REACT_IRRITATED: "sit",

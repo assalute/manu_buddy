@@ -2,7 +2,7 @@
 %global py_name manu_buddy
 
 Name:           %{pkg_name}
-Version:        %{?pkg_version}%{!?pkg_version:0.4.0}
+Version:        %{?pkg_version}%{!?pkg_version:0.4.1}
 Release:        1%{?dist}
 Summary:        Lightweight living desktop pet featuring Manu the cat
 
@@ -83,6 +83,9 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import manu_buddy.core.
 %{_datadir}/icons/hicolor/*/apps/manu-buddy.png
 
 %changelog
+* Mon Dec 14 2026 assalute <assalute@users.noreply.github.com> - 0.4.1-1
+- Replace walk cycle with a pose-guided 12-frame anatomically synchronized 4-beat feline walk, switch Big Stretch to a smooth seated-start 12-frame animation in the sit pose family, and fix KWin 6 ActiveLayer=6 fullscreen occlusion so Manu never perches on hidden windows behind fullscreen apps
+
 * Sun Dec 13 2026 assalute <assalute@users.noreply.github.com> - 0.4.0-1
 - Add 12-frame Big Stretch (with deep down-stretch linger), Sleepy Yawn, and Zoomies gallop actions, multi-leg window-hopping Zoomies, Do Trick menu across Linux/Windows, and Antigravity CLI manu-sprites skill
 

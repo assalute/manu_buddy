@@ -214,6 +214,44 @@ class TestMultiWindowCoreEngine(unittest.TestCase):
         assert picked is not None
         self.assertEqual(picked[0].window_id, "float")
 
+    def test_fullscreen_window_blocks_perching_and_drops_perched_manu(self) -> None:
+        geom = _geom()
+        engine = CoreEngine(geometry=geom, seed=12)
+        behind = _win("behind", 200.0, 260.0, 1200.0, 700.0)
+        ghostty_fs = _win(
+            "ghostty-fs",
+            0.0,
+            0.0,
+            1920.0,
+            1080.0,
+            is_fullscreen=True,
+        )
+
+        # First perch Manu on `behind` while visible
+        engine.update_window(behind, visible_windows=(behind,))
+        engine.on_drag_start(600.0, 60.0)
+        engine.on_drag_end(600.0, 60.0, 0.0, 0.0)
+        for _ in range(120):
+            engine.tick(1 / 60)
+            if engine.state == PetState.PERCHED_IDLE:
+                break
+        self.assertEqual(engine.perched_window_id, "behind")
+
+        # Ghostty goes fullscreen over `behind` -> Manu drops immediately and cannot perch on `behind`
+        engine.update_window(ghostty_fs, visible_windows=(ghostty_fs, behind))
+        self.assertEqual(engine.state, PetState.FALLING)
+        self.assertFalse(engine._can_perch_on_any_window())
+        self.assertFalse(engine.can_jump_to_window)
+
+        # Falling lands on fullscreen floor (1080.0), NEVER back onto `behind` (260.0)
+        for _ in range(180):
+            engine.tick(1 / 60)
+            if engine.state == PetState.SITTING_IDLE:
+                break
+        self.assertIsNone(engine.perched_window_id)
+        self.assertAlmostEqual(engine.foot_y, 1080.0)
+        self.assertFalse(engine.jump_to_window_now())
+
 
 class TestKWinMultiWindowPayload(unittest.TestCase):
     def test_parse_payload_with_z_ordered_windows_and_tracker_getter(self) -> None:
@@ -369,13 +407,14 @@ function makeWin(opts) {
 const hiddenBridge = makeWin({ internalId: "xv", resourceClass: "xwaylandvideobridge", skipTaskbar: true, opacity: 0, layer: 1 });
 const backWin = makeWin({ internalId: "back", resourceClass: "dolphin", frameGeometry: { x: 900, y: 360, width: 700, height: 500 } });
 const frontWin = makeWin({ internalId: "front", resourceClass: "ghostty", frameGeometry: { x: 100, y: 260, width: 700, height: 500 } });
+const fsWin = makeWin({ internalId: "fs-ghostty", resourceClass: "ghostty", fullScreen: true, layer: 6, frameGeometry: { x: 0, y: 0, width: 2560, height: 1440 } });
 const manuOverlay = makeWin({ internalId: "manu", resourceClass: "python3.14", skipTaskbar: true, layer: 9, frameGeometry: { x: 0, y: 0, width: 2560, height: 1440 } });
 
 const workspace = {
-    activeWindow: frontWin,
+    activeWindow: fsWin,
     activeScreen: 0,
     currentDesktop: 1,
-    stackingOrder: [hiddenBridge, backWin, frontWin, manuOverlay],
+    stackingOrder: [hiddenBridge, backWin, frontWin, fsWin, manuOverlay],
     windowActivated: makeSignal(),
     screensChanged: makeSignal(),
     clientArea() { return { x: 0, y: 0, width: 2560, height: 1440 }; }
@@ -398,7 +437,7 @@ console.log(JSON.stringify(last.windows.map(w => w.window_id)));
             check=True,
         )
         ids = json.loads(proc.stdout.strip())
-        self.assertEqual(ids, ["front", "back"])
+        self.assertEqual(ids, ["fs-ghostty", "front", "back"])
 
 
 if __name__ == "__main__":

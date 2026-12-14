@@ -387,23 +387,23 @@ CRITICAL RULES:
 In **Antigravity CLI**, generate and visually QA new Manu sprite sheets directly via the built-in `image-generator` subagent (powered by Nano Banana) using the workspace skill `.agents/skills/manu-sprites/SKILL.md`. All three sheets below use a **16:9 landscape, 2-row × 6-column (12-frame)** grid on solid `#00FF00` chroma green.
 
 ## 1. Big Cat Stretch: `stretching_new.jpeg` (12 Frames, 2 Rows × 6 Columns)
-- **Reference image:** `generated_sprite_templates/walking_new.jpeg`
-- **Slicer settings:** `fps=10`, `loop=False`, `directional=True`, `scale_mode="match_walk_width"`, `valign="bottom"`, `halign="centroid"`
+- **Reference image:** `generated_sprite_templates/sitting_and_idle_new.jpeg`
+- **Slicer settings:** `fps=10`, `loop=False`, `directional=False`, `scale_mode="match_idle_height"`, `valign="bottom"`, `halign="centroid"`, with Manifest v2 `frame_durations` lingering in Frames 5–7
 
 ```text
-Create a 12-frame 2D pixel-art sprite sheet animation of this exact cat doing a classic big cat stretch, arranged in a clean 2-row by 6-column grid (Row 1 = Frames 1 to 6 left-to-right, Row 2 = Frames 7 to 12 left-to-right) with generous pure green (#00FF00) space separating both rows and every column.
+Create a 12-frame 2D pixel-art sprite sheet animation of this exact sitting cat smoothly doing a big cat stretch forward-left and settling back into its exact sitting pose, arranged in a clean 2-row by 6-column grid (Row 1 = Frames 1 to 6 left-to-right, Row 2 = Frames 7 to 12 left-to-right) with generous pure green (#00FF00) space separating both rows and every column.
 
 CHARACTER & STYLE LOCK:
-- Match the exact cream ragdoll/siamese cat from the reference image: dark brown face mask, ears, lower legs, and fluffy tail, bright white paws, bright blue eyes, black collar with small silver tag, crisp dark brown 16-bit pixel outlines.
+- Match the exact sitting cream ragdoll/siamese cat from the reference image: dark brown face mask, ears, lower legs, and fluffy tail, bright white paws, bright blue eyes, black collar with small silver tag, crisp dark brown 16-bit pixel outlines.
 
 CRITICAL RULES:
-- In ALL 12 frames, the cat faces strictly RIGHT in consistent side profile with the exact same body scale and ground baseline per row.
+- Frame 1 and Frame 12 MUST match the sitting reference pose identically (facing forward-left, head left, tail curled right). Manu stretches smoothly forward to the LEFT and settles back into the exact sitting pose with ZERO flip to the right.
 - Background: completely flat, solid pure green (#00FF00).
 - NO ground shadows, NO grid lines, NO borders, NO text, NO motion lines or sparkles.
 
-FRAME-BY-FRAME BIG CAT STRETCH SEQUENCE:
-- Row 1 (Frames 1-6): Standing calmly (1) -> shifting weight slightly back, front paws stepping forward (2) -> extending front paws further, chest dipping, tail rising (3) -> shoulders halfway down, back sloping (4) -> chest low near ground, hindquarters and tail lifted high, eyes squinting happily (5) -> deep big cat stretch peak with blissful squinted smile (6).
-- Row 2 (Frames 7-12): Holding deep peak stretch with tiny satisfied elongation (7) -> lifting chest up and drawing front paws slightly back (8) -> halfway back up with gentle arch (9) -> cute high cat-back arch recovery as front paws step back under shoulders (10) -> back relaxing toward level standing pose (11) -> standing calmly upright on all four paws matching Frame 1 (12).
+FRAME-BY-FRAME SEATED-TO-STRETCH SEQUENCE:
+- Row 1 (Frames 1-6): Sitting calmly matching reference (1) -> leaning forward-left, tail uncurling (2) -> front paws stepping forward-left, chest dipping (3) -> shoulders low, back sloping down, tail lifting (4) -> deep down-stretch with happy squinted eyes (5) -> deepest blissful down-stretch peak (6).
+- Row 2 (Frames 7-12): Holding deep down-stretch (7) -> lifting chest, eyes opening (8) -> cute high cat-back arch recovery (9) -> settling hindquarters back down toward sit (10) -> nearly seated, tail curling back (11) -> fully seated matching Frame 1 identically (12).
 ```
 
 ## 2. Sleepy Yawn: `yawning_new.jpeg` (12 Frames, 2 Rows × 6 Columns)

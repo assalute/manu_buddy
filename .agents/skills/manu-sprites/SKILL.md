@@ -28,6 +28,7 @@ Call `invoke_subagent` with `TypeName="image-generator"` (run multiple calls in 
 3. Aspect ratio `16:9` landscape, clean `2 rows × 6 columns` (12 frames) with generous pure `#00FF00` green gutters separating every row and column.
 4. Pure flat `#00FF00` background with zero shadows, zero grid lines, zero borders, zero text/labels, and zero floating particles/effects.
 5. Explicit 12-frame choreography (Frames 1–6 in Row 1, Frames 7–12 in Row 2).
+6. For subtle multi-limb locomotion cycles (e.g., 4-beat feline walk), generate a clean Pillow 2×6 pose-guide image in the artifact scratch dir with exact near/far leg geometry and pass it alongside a single neutral character frame (e.g., `assets/sprites/land/frame_08.png`) rather than referencing an existing broken walk sheet.
 
 **Completion criterion:** `image-generator` replies with the saved file path(s).
 

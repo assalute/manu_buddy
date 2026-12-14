@@ -793,11 +793,10 @@ class TestClickMoodDragSnoozeAndGaming(unittest.TestCase):
         )
         engine = CoreEngine(geom, manifest=manifest, seed=7)
 
-        # Stretch from SITTING_IDLE starts directly into stretch (no walk-frame transition jerk),
-        # matches idle_sit's forward-left orientation, and lingers in the deep stretch (> 2.5s)
+        # Stretch from SITTING_IDLE starts directly into stretch (zero walk-frame transition jerk)
+        # and lingers in the deep stretch (> 2.5s) before returning to SITTING_IDLE
         self.assertTrue(engine.do_trick("stretch"))
         self.assertEqual(engine.state, PetState.STRETCHING)
-        self.assertEqual(engine.facing, Facing.LEFT)
         self.assertEqual(engine.get_render_frame().clip_name, "stretch")
 
         elapsed = 0.0
@@ -805,7 +804,7 @@ class TestClickMoodDragSnoozeAndGaming(unittest.TestCase):
         for _ in range(120):
             f = engine.tick(0.05)
             elapsed += 0.05
-            if f.clip_name == "stretch" and f.frame_index in (5, 6, 7):
+            if f.clip_name == "stretch" and f.frame_index in (4, 5, 6):
                 down_frames_seen += 1
             if engine.state == PetState.SITTING_IDLE:
                 break
@@ -813,12 +812,16 @@ class TestClickMoodDragSnoozeAndGaming(unittest.TestCase):
         self.assertGreater(elapsed, 2.5)
         self.assertGreaterEqual(down_frames_seen, 20)
 
-        # Stretching while already walking RIGHT preserves RIGHT facing
-        engine._facing = Facing.RIGHT
+        # Stretching from WALKING smoothly sits down via transition_stand_to_sit before stretching
         engine._set_state(PetState.WALKING, duration=0.0)
         self.assertTrue(engine.do_trick("stretch"))
-        self.assertEqual(engine.facing, Facing.RIGHT)
-        self.assertEqual(engine.get_render_frame().clip_name, "stretch")
+        self.assertEqual(engine.get_render_frame().clip_name, "transition_stand_to_sit")
+        seen_from_walk: list[str] = []
+        for _ in range(40):
+            seen_from_walk.append(engine.tick(0.05).clip_name)
+            if seen_from_walk[-1] == "stretch":
+                break
+        self.assertIn("stretch", seen_from_walk)
 
         # Yawn from SITTING_IDLE stays in sit family (no stand_to_sit transition) and returns to SITTING_IDLE
         engine._set_state(PetState.SITTING_IDLE, duration=3.0)

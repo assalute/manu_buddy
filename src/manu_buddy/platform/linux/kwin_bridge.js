@@ -143,17 +143,21 @@ function collectVisibleWindows(workArea) {
         // stackingOrder is bottom-to-top; iterate in reverse for front-to-back Z-order
         for (var i = stack.length - 1; i >= 0 && result.length < 64; i--) {
             var w = stack[i];
-            if (!w || w.deleted || w.minimized || !w.normalWindow || w.specialWindow) {
+            if (!w || w.deleted || w.minimized || w.specialWindow) {
                 continue;
             }
-            if (w.skipTaskbar) {
+            if (!w.normalWindow && !w.fullScreen) {
+                continue;
+            }
+            if (w.skipTaskbar && !w.fullScreen) {
                 continue;
             }
             if (w.opacity !== undefined && Number(w.opacity) <= 0) {
                 continue;
             }
-            // Exclude Overlay/Notification/OSD layers (>= 5); normal/keep-above windows are <= 4
-            if (w.layer !== undefined && Number(w.layer) >= 5) {
+            // Exclude Notification/Popup/OSD/Overlay layers (>= 5), EXCEPT fullscreen windows
+            // (KWin 6 places active fullscreen windows on ActiveLayer = 6).
+            if (w.layer !== undefined && Number(w.layer) >= 5 && !w.fullScreen) {
                 continue;
             }
             if (!isOnCurrentDesktop(w)) {

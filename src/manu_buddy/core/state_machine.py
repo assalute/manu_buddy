@@ -553,10 +553,23 @@ class CoreEngine:
                 return win, self._visible_windows[:idx]
         return None
 
+    def _has_fullscreen_on_current_monitor(self) -> bool:
+        """Return True if any non-minimized fullscreen window covers Manu's current monitor."""
+        screen = self._geometry.screen
+        candidates: list[WindowSnapshot] = list(self._visible_windows)
+        if self._active_window is not None:
+            candidates.append(self._active_window)
+        for win in candidates:
+            if not win.is_fullscreen or win.is_minimized:
+                continue
+            if self._rects_intersect(win.frame, screen):
+                return True
+        return False
+
     def _perchable_visible_windows(
         self, *, exclude_window_id: str | None = None
     ) -> list[tuple[WindowSnapshot, list[tuple[float, float]]]]:
-        if not self._config.enable_perching:
+        if not self._config.enable_perching or self._has_fullscreen_on_current_monitor():
             return []
         sprite_w, sprite_h = self._ref_sprite_size()
         result: list[tuple[WindowSnapshot, list[tuple[float, float]]]] = []
@@ -641,7 +654,10 @@ class CoreEngine:
             action = classify_window_move(prev_perched, curr_win, sprite_w, sprite_h, self._geometry)
             dx = curr_win.frame.x - prev_perched.frame.x
             next_x = self._foot_x + dx
-            occluded = is_point_occluded(next_x, curr_win.frame.y, front_windows)
+            occluded = (
+                self._has_fullscreen_on_current_monitor()
+                or is_point_occluded(next_x, curr_win.frame.y, front_windows)
+            )
 
             if action == "ride" and not occluded:
                 segments = find_unoccluded_perch_segments(
@@ -1218,7 +1234,10 @@ class CoreEngine:
                 sprite_w,
                 sprite_h,
                 self._geometry,
-                enable_perching=self._config.enable_perching,
+                enable_perching=(
+                    self._config.enable_perching
+                    and not self._has_fullscreen_on_current_monitor()
+                ),
                 candidate_windows=self._visible_windows,
                 ignore_window_id=self._fall_ignore_window_id,
             )
@@ -1631,21 +1650,8 @@ class CoreEngine:
         self._set_state(PetState.WALKING, duration=0.0)
 
     def _start_stretch(self) -> None:
-        # Seated clips (idle_sit, groom, yawn, meow, reactions) are non-directional and drawn
-        # facing forward-left. Match that visual facing so Manu doesn't abruptly flip 180 deg
-        # right before stretching, while preserving current facing when already standing/moving.
-        if self._state in (
-            PetState.SITTING_IDLE,
-            PetState.PERCHED_IDLE,
-            PetState.GROOMING,
-            PetState.YAWNING,
-            PetState.MEOWING,
-            PetState.REACT_HAPPY,
-            PetState.REACT_IRRITATED,
-        ):
-            self._facing = Facing.LEFT
         clip = self._animator.manifest.resolve_clip("stretch")
-        dur = max(1.1, clip.duration or 2.9)
+        dur = max(1.1, clip.duration or 3.0)
         self._set_state(PetState.STRETCHING, duration=dur, restart_clip=True)
 
     def _start_floor_run(self) -> None:

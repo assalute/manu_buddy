@@ -17,7 +17,7 @@ MANIFEST_PATH = SPRITES_DIR / "manifest.json"
 TOOLS_DIR = REPO_ROOT / "tools"
 
 EXPECTED_CLIPS: dict[str, dict[str, object]] = {
-    "walk": {"count": 6, "fps": 8, "loop": True, "directional": True},
+    "walk": {"count": 12, "fps": 12, "loop": True, "directional": True},
     "idle_sit": {"count": 6, "fps": 5, "loop": True, "directional": False},
     "groom": {"count": 6, "fps": 6, "loop": True, "directional": False},
     "sleep": {"count": 6, "fps": 3, "loop": True, "directional": False},
@@ -29,7 +29,7 @@ EXPECTED_CLIPS: dict[str, dict[str, object]] = {
     "dragged": {"count": 12, "fps": 7, "loop": True, "directional": False},
     "fall": {"count": 4, "fps": 10, "loop": True, "directional": True},
     "land": {"count": 8, "fps": 16, "loop": False, "directional": True},
-    "stretch": {"count": 12, "fps": 10, "loop": False, "directional": True},
+    "stretch": {"count": 12, "fps": 10, "loop": False, "directional": False},
     "yawn": {"count": 12, "fps": 10, "loop": False, "directional": False},
     "run": {"count": 12, "fps": 18, "loop": True, "directional": True},
     "transition_stand_to_sit": {"count": 6, "fps": 14, "loop": False, "directional": True},
