@@ -180,7 +180,7 @@ def default_manifest() -> SpriteManifest:
         "idle_sit": _make_default_clip("idle_sit", 6, 5.0, True, False, 140, 128),
         "groom": _make_default_clip("groom", 13, 7.0, True, False, 140, 128),
         "sleep": _make_default_clip("sleep", 6, 3.0, True, False, 160, 128),
-        "playful_roll": _make_default_clip("playful_roll", 6, 6.0, True, False, 160, 128),
+        "playful_roll": _make_default_clip("playful_roll", 15, 6.0, False, True, 172, 100),
         "jump": _make_default_clip("jump", 6, 10.0, False, True, 160, 128),
         "meow": _make_default_clip("meow", 6, 7.0, False, False, 140, 128, cues=((1, ("meow",)),)),
         "stretch": _make_default_clip(

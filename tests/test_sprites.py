@@ -21,7 +21,7 @@ EXPECTED_CLIPS: dict[str, dict[str, object]] = {
     "idle_sit": {"count": 6, "fps": 5, "loop": True, "directional": False},
     "groom": {"count": 13, "fps": 7, "loop": True, "directional": False},
     "sleep": {"count": 6, "fps": 3, "loop": True, "directional": False},
-    "playful_roll": {"count": 6, "fps": 6, "loop": True, "directional": False},
+    "playful_roll": {"count": 15, "fps": 6, "loop": False, "directional": True},
     "jump": {"count": 12, "fps": 14, "loop": False, "directional": True},
     "meow": {"count": 6, "fps": 7, "loop": False, "directional": False},
     "react_happy": {"count": 6, "fps": 7, "loop": True, "directional": False},

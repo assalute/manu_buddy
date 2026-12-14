@@ -73,7 +73,8 @@ DEFAULT_STATE_POSE_FAMILY: dict[PetState, str] = {
     PetState.REACT_HAPPY: "sit",
     PetState.REACT_IRRITATED: "sit",
     PetState.SLEEPING: "sleep",
-    PetState.PLAYFUL_ROLL: "roll",
+    # playful_roll starts standing, flops onto back, rolls, and rolls back onto feet
+    PetState.PLAYFUL_ROLL: "stand",
 }
 
 # Built-in bidirectional pose transitions: (from_family, to_family) -> (clip_name, reverse)

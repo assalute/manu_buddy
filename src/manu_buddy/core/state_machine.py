@@ -494,7 +494,7 @@ class CoreEngine:
             self._start_zoomies(legs=3)
             return True
         if key == "playful_roll":
-            self._set_state(PetState.PLAYFUL_ROLL, duration=3.5, restart_clip=True)
+            self._start_playful_roll()
             return True
         if key == "meow":
             self._set_state(PetState.MEOWING, duration=1.1, restart_clip=True)
@@ -1513,7 +1513,7 @@ class CoreEngine:
             max_s = max(min_s, self._config.sleep_max_seconds)
             self._set_state(PetState.SLEEPING, duration=self._rng.uniform(min_s, max_s))
         elif chosen == PetState.PLAYFUL_ROLL:
-            self._set_state(PetState.PLAYFUL_ROLL, duration=self._rng.uniform(2.5, 5.0))
+            self._start_playful_roll()
         elif chosen == PetState.MEOWING:
             self._set_state(PetState.MEOWING, duration=1.1, restart_clip=True)
         else:
@@ -1629,7 +1629,7 @@ class CoreEngine:
             max_s = max(min_s, self._config.sleep_max_seconds)
             self._set_state(PetState.SLEEPING, duration=self._rng.uniform(min_s, max_s))
         elif chosen == "roll":
-            self._set_state(PetState.PLAYFUL_ROLL, duration=self._rng.uniform(2.5, 4.5))
+            self._start_playful_roll()
         elif chosen == "meow":
             self._set_state(PetState.MEOWING, duration=1.1, restart_clip=True)
         elif chosen == "zoomies":
@@ -1653,6 +1653,11 @@ class CoreEngine:
         clip = self._animator.manifest.resolve_clip("stretch")
         dur = max(1.1, clip.duration or 3.0)
         self._set_state(PetState.STRETCHING, duration=dur, restart_clip=True)
+
+    def _start_playful_roll(self) -> None:
+        clip = self._animator.manifest.resolve_clip("playful_roll")
+        dur = max(1.1, clip.duration or 2.5)
+        self._set_state(PetState.PLAYFUL_ROLL, duration=dur, restart_clip=True)
 
     def _start_floor_run(self) -> None:
         sprite_w, _ = self._ref_sprite_size()

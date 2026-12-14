@@ -28,6 +28,15 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.4.2" date="2026-12-14">
+      <description>
+        <p>
+          Upgraded Manu's playful roll to a smooth 15-frame animation where Manu flops onto his
+          back, bats playfully, and rolls back onto his feet at the end, and extended Manu's
+          grooming cycle with behind-the-ear brushing frames.
+        </p>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-14">
       <description>
         <p>

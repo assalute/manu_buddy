@@ -93,15 +93,24 @@
         "playful_roll/frame_03.png",
         "playful_roll/frame_04.png",
         "playful_roll/frame_05.png",
-        "playful_roll/frame_06.png"
+        "playful_roll/frame_06.png",
+        "playful_roll/frame_07.png",
+        "playful_roll/frame_08.png",
+        "playful_roll/frame_09.png",
+        "playful_roll/frame_10.png",
+        "playful_roll/frame_11.png",
+        "playful_roll/frame_12.png",
+        "playful_roll/frame_13.png",
+        "playful_roll/frame_14.png",
+        "playful_roll/frame_15.png"
       ],
       "fps": 6,
-      "loop": true,
-      "directional": false,
-      "canvas_width": 168,
-      "canvas_height": 90,
-      "anchor_x": 84,
-      "anchor_y": 90
+      "loop": false,
+      "directional": true,
+      "canvas_width": 172,
+      "canvas_height": 100,
+      "anchor_x": 89,
+      "anchor_y": 100
     },
     "jump": {
       "frames": [
