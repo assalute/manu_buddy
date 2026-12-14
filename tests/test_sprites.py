@@ -19,7 +19,7 @@ TOOLS_DIR = REPO_ROOT / "tools"
 EXPECTED_CLIPS: dict[str, dict[str, object]] = {
     "walk": {"count": 12, "fps": 12, "loop": True, "directional": True},
     "idle_sit": {"count": 6, "fps": 5, "loop": True, "directional": False},
-    "groom": {"count": 6, "fps": 6, "loop": True, "directional": False},
+    "groom": {"count": 13, "fps": 7, "loop": True, "directional": False},
     "sleep": {"count": 6, "fps": 3, "loop": True, "directional": False},
     "playful_roll": {"count": 6, "fps": 6, "loop": True, "directional": False},
     "jump": {"count": 12, "fps": 14, "loop": False, "directional": True},

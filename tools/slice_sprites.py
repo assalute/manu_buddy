@@ -79,6 +79,7 @@ class ClipSpec:
     optional: bool = False
     cues: tuple[tuple[int, tuple[str, ...]], ...] = ()
     frame_durations: tuple[float, ...] | None = None
+    extra_sources: tuple[tuple[str, tuple[int, ...] | None], ...] = ()
 
 
 # Linger comfortably in the deep "down" stretch (Frames 5-7) and arched recovery (Frame 9)
@@ -92,8 +93,20 @@ STRETCH_FRAME_DURATIONS: tuple[float, ...] = (
 CLIP_SPECS: tuple[ClipSpec, ...] = (
     ClipSpec("walk", "walking_new", 12, True, True, None, "match_idle_height", "bottom", "centroid"),
     ClipSpec("idle_sit", "sitting_and_idle_new", 5, True, False, None, "base", "bottom", "head_centroid"),
-    # Skip raw_frames[0] (glitched opposite-paw pose); cycle right-paw ready -> lick -> lick -> cheek -> eye -> cheek
-    ClipSpec("groom", "grooming_new", 6, True, False, (5, 1, 2, 3, 4, 3), "match_idle_height", "bottom", "centroid"),
+    # Keep original paw-licking sprites (grooming_new) and append behind-ear brushing frames (grooming_ear_new):
+    # ready -> lick -> nose/eye wipe -> lick in between -> lift -> behind-ear brush -> sweep down
+    ClipSpec(
+        "groom",
+        "grooming_new",
+        7,
+        True,
+        False,
+        (5, 1, 2, 3, 4, 3, 1, 2, 3),
+        "match_idle_height",
+        "bottom",
+        "centroid",
+        extra_sources=(("grooming_ear_new", (1, 2, 3, 4)),),
+    ),
     ClipSpec("sleep", "sleeping_new", 3, True, False, None, "base", "bottom", "centroid"),
     ClipSpec("playful_roll", "playful_new", 6, True, False, None, "base", "torso_bottom", "centroid"),
     ClipSpec("jump", "jumping_new", 14, False, True, None, "base", "bottom", "centroid"),
@@ -137,6 +150,7 @@ class ExtractedFrame:
     torso_bottom_local_y: float  # Torso/back bottom Y within crop (for playful_roll)
     row_index: int = 0
     row_ground_y: int = 0
+    sheet_width: int = 2720
 
     @property
     def src_bottom(self) -> int:
@@ -363,6 +377,7 @@ def extract_sheet_frames(sheet_path: Path, halign: HalignMode) -> list[Extracted
                     anchor_local_x=anchor_local_x,
                     torso_bottom_local_y=torso_bottom,
                     row_index=row_idx,
+                    sheet_width=w,
                 )
             )
 
@@ -394,17 +409,18 @@ def post_resize_clean(img: Image.Image) -> Image.Image:
 
 def compose_clip_frames(
     frames: list[ExtractedFrame],
-    scale: float,
+    scale: float | list[float],
     valign: ValignMode,
 ) -> tuple[list[Image.Image], int, int, int, int]:
     """Scale and align frames onto a uniform transparent canvas.
 
     Returns ``(canvas_frames, canvas_width, canvas_height, anchor_x, anchor_y)``.
     """
+    scales = [float(scale)] * len(frames) if isinstance(scale, (int, float)) else list(scale)
     scaled_items: list[tuple[Image.Image, float, float, ExtractedFrame]] = []
-    for fr in frames:
-        sw = max(1, round(fr.src_w * scale))
-        sh = max(1, round(fr.src_h * scale))
+    for fr, fr_scale in zip(frames, scales):
+        sw = max(1, round(fr.src_w * fr_scale))
+        sh = max(1, round(fr.src_h * fr_scale))
         resized = post_resize_clean(fr.image.resize((sw, sh), Image.Resampling.LANCZOS))
         scaled_ax = fr.anchor_local_x * (sw / fr.src_w)
         scaled_torso_y = fr.torso_bottom_local_y * (sh / fr.src_h)
@@ -435,8 +451,8 @@ def compose_clip_frames(
     elif valign == "sheet_baseline":
         # Preserve vertical lift above each row's ground baseline (works for 1-row and 2-row jump sheets)
         lifts = [
-            round(max(0, (fr.row_ground_y or fr.src_bottom) - fr.src_bottom) * scale)
-            for _, _, _, fr in scaled_items
+            round(max(0, (fr.row_ground_y or fr.src_bottom) - fr.src_bottom) * fr_scale)
+            for (_, _, _, fr), fr_scale in zip(scaled_items, scales)
         ]
         max_total_h = max(img.height + lift for (img, _, _, _), lift in zip(scaled_items, lifts))
         canvas_height = max_total_h + pad_top
@@ -715,7 +731,27 @@ def run_pipeline(
         else:
             raise ValueError(f"Unknown scale_mode: {spec.scale_mode}")
 
-        canvas_frames, cw, ch, ax, ay = compose_clip_frames(selected, scale, spec.valign)
+        frame_scales: list[float] = [scale] * len(selected)
+        if spec.extra_sources:
+            primary_sheet_w = float(selected[0].sheet_width)
+            for extra_stem, extra_indices in spec.extra_sources:
+                extra_key = (extra_stem, spec.halign)
+                if extra_key not in extracted_cache:
+                    extra_path = find_source_sheet(input_dir, extra_stem)
+                    extracted_cache[extra_key] = extract_sheet_frames(extra_path, spec.halign)
+                extra_raw = extracted_cache[extra_key]
+                extra_sel = (
+                    [extra_raw[i] for i in extra_indices if i < len(extra_raw)]
+                    if extra_indices is not None
+                    else list(extra_raw)
+                )
+                if extra_sel:
+                    ext_sheet_w = float(extra_sel[0].sheet_width)
+                    ext_scale = scale * (primary_sheet_w / ext_sheet_w)
+                    selected.extend(extra_sel)
+                    frame_scales.extend([ext_scale] * len(extra_sel))
+
+        canvas_frames, cw, ch, ax, ay = compose_clip_frames(selected, frame_scales, spec.valign)
 
         # Write transparent PNG frames idempotently (clean stale files first)
         clip_dir = output_dir / spec.name

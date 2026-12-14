@@ -52,14 +52,21 @@
         "groom/frame_03.png",
         "groom/frame_04.png",
         "groom/frame_05.png",
-        "groom/frame_06.png"
+        "groom/frame_06.png",
+        "groom/frame_07.png",
+        "groom/frame_08.png",
+        "groom/frame_09.png",
+        "groom/frame_10.png",
+        "groom/frame_11.png",
+        "groom/frame_12.png",
+        "groom/frame_13.png"
       ],
-      "fps": 6,
+      "fps": 7,
       "loop": true,
       "directional": false,
-      "canvas_width": 132,
+      "canvas_width": 134,
       "canvas_height": 134,
-      "anchor_x": 63,
+      "anchor_x": 64,
       "anchor_y": 134
     },
     "sleep": {
