@@ -90,6 +90,8 @@ class ClipSpec:
     cues: tuple[tuple[int, tuple[str, ...]], ...] = ()
     frame_durations: tuple[float, ...] | None = None
     extra_sources: tuple[tuple[str, tuple[int, ...] | None], ...] = ()
+    flip_x: bool = False
+    flip_frame_indices: tuple[int, ...] = ()
 
 
 # Linger comfortably in the deep "down" stretch (Frames 5-7) and arched recovery (Frame 9)
@@ -102,7 +104,7 @@ STRETCH_FRAME_DURATIONS: tuple[float, ...] = (
 
 CLIP_SPECS: tuple[ClipSpec, ...] = (
     ClipSpec("walk", "walking_new", 12, True, True, None, "match_idle_height", "bottom", "centroid"),
-    ClipSpec("idle_sit", "sitting_and_idle_new", 5, True, False, None, "base", "bottom", "head_centroid"),
+    ClipSpec("idle_sit", "sitting_and_idle_new", 5, True, True, None, "base", "bottom", "head_centroid", flip_x=True),
     # Keep original paw-licking sprites (grooming_new) and append behind-ear brushing frames (grooming_ear_new):
     # ready -> lick -> nose/eye wipe -> lick in between -> lift -> behind-ear brush -> sweep down
     ClipSpec(
@@ -110,14 +112,15 @@ CLIP_SPECS: tuple[ClipSpec, ...] = (
         "grooming_new",
         7,
         True,
-        False,
+        True,
         (5, 1, 2, 3, 4, 3, 1, 2, 3),
         "match_idle_height",
         "bottom",
         "centroid",
         extra_sources=(("grooming_ear_new", (1, 2, 3, 4)),),
+        flip_x=True,
     ),
-    ClipSpec("sleep", "sleeping_new", 3, True, False, None, "base", "bottom", "centroid"),
+    ClipSpec("sleep", "sleeping_new", 3, True, True, None, "base", "bottom", "centroid", flip_x=True),
     # Standing -> flop onto back -> playful rolling/pawing -> reversed flop back onto feet (15 frames)
     ClipSpec(
         "playful_roll",
@@ -131,9 +134,9 @@ CLIP_SPECS: tuple[ClipSpec, ...] = (
         "centroid",
     ),
     ClipSpec("jump", "jumping_new", 14, False, True, None, "base", "bottom", "centroid"),
-    ClipSpec("meow", "meowing_new", 7, False, False, None, "base", "bottom", "head_centroid", cues=((1, ("meow",)),)),
-    ClipSpec("react_happy", "react_happy_new", 7, True, False, None, "base", "bottom", "head_centroid"),
-    ClipSpec("react_irritated", "react_irritated_new", 7, True, False, None, "base", "bottom", "head_centroid"),
+    ClipSpec("meow", "meowing_new", 7, False, True, None, "base", "bottom", "head_centroid", cues=((1, ("meow",)),), flip_x=True),
+    ClipSpec("react_happy", "react_happy_new", 7, True, True, None, "base", "bottom", "head_centroid", flip_x=True),
+    ClipSpec("react_irritated", "react_irritated_new", 7, True, True, None, "base", "bottom", "head_centroid", flip_x=True),
     ClipSpec("dragged", "dragged_new", 7, True, False, None, "dragged", "top_scruff", "head_centroid"),
     ClipSpec("fall", "falling_and_landing_new", 10, True, True, (0, 1), "base", "center", "centroid"),
     ClipSpec("land", "falling_and_landing_new", 16, False, True, (2, 3, 4, 5), "base", "bottom", "centroid", cues=((0, ("land",)),)),
@@ -142,19 +145,32 @@ CLIP_SPECS: tuple[ClipSpec, ...] = (
         "stretching_new",
         10,
         False,
-        False,
+        True,
         None,
         "match_idle_height",
         "bottom",
         "centroid",
         frame_durations=STRETCH_FRAME_DURATIONS,
+        flip_x=True,
     ),
-    ClipSpec("yawn", "yawning_new", 10, False, False, None, "match_idle_height", "bottom", "head_centroid"),
+    ClipSpec("yawn", "yawning_new", 10, False, True, None, "match_idle_height", "bottom", "head_centroid", flip_x=True),
     ClipSpec("run", "running_new", 18, True, True, None, "match_walk_height", "bottom", "centroid"),
     # Optional pose-transition clips (played forward & reversed by CoreEngine when present)
-    ClipSpec("transition_stand_to_sit", "transition_stand_to_sit_new", 14, False, True, None, "base", "bottom", "centroid", optional=True),
-    ClipSpec("transition_sit_to_sleep", "transition_sit_to_sleep_new", 14, False, False, None, "base", "bottom", "head_centroid", optional=True),
-    ClipSpec("transition_sit_to_roll", "transition_sit_to_roll_new", 14, False, False, None, "base", "torso_bottom", "centroid", optional=True),
+    ClipSpec(
+        "transition_stand_to_sit",
+        "transition_stand_to_sit_new",
+        14,
+        False,
+        True,
+        None,
+        "base",
+        "bottom",
+        "centroid",
+        optional=True,
+        flip_frame_indices=(4, 5),
+    ),
+    ClipSpec("transition_sit_to_sleep", "transition_sit_to_sleep_new", 14, False, True, None, "base", "bottom", "head_centroid", optional=True, flip_x=True),
+    ClipSpec("transition_sit_to_roll", "transition_sit_to_roll_new", 14, False, True, None, "base", "torso_bottom", "centroid", optional=True, flip_x=True),
 )
 
 
@@ -776,6 +792,26 @@ def run_pipeline(
                     ext_scale = scale * (primary_sheet_w / ext_sheet_w)
                     selected.extend(extra_sel)
                     frame_scales.extend([ext_scale] * len(extra_sel))
+
+        if spec.flip_x or spec.flip_frame_indices:
+            flip_set = set(spec.flip_frame_indices)
+            selected = [
+                ExtractedFrame(
+                    image=fr.image.transpose(Image.Transpose.FLIP_LEFT_RIGHT),
+                    src_x=fr.src_x,
+                    src_y=fr.src_y,
+                    src_w=fr.src_w,
+                    src_h=fr.src_h,
+                    anchor_local_x=fr.src_w - fr.anchor_local_x,
+                    torso_bottom_local_y=fr.torso_bottom_local_y,
+                    row_index=fr.row_index,
+                    row_ground_y=fr.row_ground_y,
+                    sheet_width=fr.sheet_width,
+                )
+                if (spec.flip_x or idx in flip_set)
+                else fr
+                for idx, fr in enumerate(selected)
+            ]
 
         canvas_frames, cw, ch, ax, ay = compose_clip_frames(selected, frame_scales, spec.valign)
 

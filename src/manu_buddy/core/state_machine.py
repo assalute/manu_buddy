@@ -977,7 +977,12 @@ class CoreEngine:
         scale = self._config.sprite_scale
         width = clip.canvas_width * scale
         height = clip.canvas_height * scale
-        anchor_x = clip.anchor_x * scale
+        raw_anchor_x = (
+            (clip.canvas_width - clip.anchor_x)
+            if (clip.directional and self._facing == Facing.LEFT)
+            else clip.anchor_x
+        )
+        anchor_x = raw_anchor_x * scale
         anchor_y = clip.anchor_y * scale
 
         visible = self._state not in (PetState.SNOOZING, PetState.GAME_HIDDEN)
@@ -1094,6 +1099,8 @@ class CoreEngine:
         if self._zzz_timer <= 0.0:
             self._zzz_timer = _ZZZ_SPAWN_INTERVAL_S
             sprite_w, sprite_h = self._ref_sprite_size()
+            # All directional clips (including sleep) face RIGHT in base orientation
+            # and LEFT when horizontally mirrored, so Manu's head follows facing.value.
             offset_x = sprite_w * 0.22 * self._facing.value
             self._animator.spawn_zzz(
                 self._foot_x + offset_x,
@@ -1613,7 +1620,9 @@ class CoreEngine:
         chosen = self._rng.choices(choices, weights=weights, k=1)[0]
 
         if chosen == "walk":
-            target_x = self._pick_distant_x(self._foot_x, min_x, max_x, min_delta=32.0)
+            target_x = self._pick_distant_x(
+                self._foot_x, min_x, max_x, min_delta=32.0, prefer_facing=self._facing
+            )
             self._walk_target_x = target_x
             self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
             self._set_state(PetState.PERCHED_WALK, duration=0.0)
@@ -1644,7 +1653,9 @@ class CoreEngine:
     def _start_floor_walk(self) -> None:
         sprite_w, _ = self._ref_sprite_size()
         min_x, max_x = floor_bounds_x(self._geometry, sprite_w)
-        target_x = self._pick_distant_x(self._foot_x, min_x, max_x, min_delta=80.0)
+        target_x = self._pick_distant_x(
+            self._foot_x, min_x, max_x, min_delta=80.0, prefer_facing=self._facing
+        )
         self._walk_target_x = target_x
         self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
         self._set_state(PetState.WALKING, duration=0.0)
@@ -1664,7 +1675,9 @@ class CoreEngine:
         min_x, max_x = floor_bounds_x(self._geometry, sprite_w)
         span = max_x - min_x
         min_delta = min(700.0, span * 0.55) if span > 220.0 else max(80.0, span * 0.5)
-        target_x = self._pick_distant_x(self._foot_x, min_x, max_x, min_delta=min_delta)
+        target_x = self._pick_distant_x(
+            self._foot_x, min_x, max_x, min_delta=min_delta, prefer_facing=self._facing
+        )
         self._walk_target_x = target_x
         self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
         self._set_state(PetState.RUNNING, duration=0.0)
@@ -1698,7 +1711,9 @@ class CoreEngine:
             )
             if other is not None:
                 if seg_width >= 80.0:
-                    target_x = self._pick_distant_x(self._foot_x, min_x, max_x, min_delta=48.0)
+                    target_x = self._pick_distant_x(
+                        self._foot_x, min_x, max_x, min_delta=48.0, prefer_facing=self._facing
+                    )
                     self._walk_target_x = target_x
                     self._facing = Facing.RIGHT if target_x >= self._foot_x else Facing.LEFT
                     self._set_state(PetState.RUNNING, duration=0.0)
@@ -1842,9 +1857,17 @@ class CoreEngine:
         max_x: float,
         *,
         min_delta: float,
+        prefer_facing: Facing | None = None,
     ) -> float:
         if max_x - min_x <= min_delta:
             return self._rng.uniform(min_x, max_x)
+        # Prefer continuing in Manu's current orientation (~70%) when room permits
+        # so chained animations flow naturally without needless mid-screen turnarounds.
+        if prefer_facing is not None and self._rng.random() < 0.7:
+            if prefer_facing == Facing.RIGHT and (max_x - current_x) >= min_delta:
+                return self._rng.uniform(current_x + min_delta, max_x)
+            if prefer_facing == Facing.LEFT and (current_x - min_x) >= min_delta:
+                return self._rng.uniform(min_x, current_x - min_delta)
         for _ in range(6):
             candidate = self._rng.uniform(min_x, max_x)
             if abs(candidate - current_x) >= min_delta:

@@ -2,7 +2,7 @@
 %global py_name manu_buddy
 
 Name:           %{pkg_name}
-Version:        %{?pkg_version}%{!?pkg_version:0.4.3}
+Version:        %{?pkg_version}%{!?pkg_version:1.0.0}
 Release:        1%{?dist}
 Summary:        Lightweight living desktop pet featuring Manu the cat
 
@@ -83,6 +83,9 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import manu_buddy.core.
 %{_datadir}/icons/hicolor/*/apps/manu-buddy.png
 
 %changelog
+* Mon Dec 14 2026 assalute <assalute@users.noreply.github.com> - 1.0.0-1
+- Release v1.0.0: Full orientation-aware mirroring across all asymmetric clips (unified right-facing base orientation, mirrored anchor_x with zero horizontal hop, head-aligned ZZZ particles, and orientation-preserving walk chaining)
+
 * Mon Dec 14 2026 assalute <assalute@users.noreply.github.com> - 0.4.3-1
 - Fix playful_roll scale & paw-baseline anchor alignment (match_first_walk_height, flush floor anchor) and align run gallop scale (0.90 ratio) so all 18 clips keep consistent head/body proportions
 

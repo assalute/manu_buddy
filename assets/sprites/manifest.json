@@ -39,10 +39,10 @@
       ],
       "fps": 5,
       "loop": true,
-      "directional": false,
+      "directional": true,
       "canvas_width": 136,
       "canvas_height": 134,
-      "anchor_x": 59,
+      "anchor_x": 76,
       "anchor_y": 134
     },
     "groom": {
@@ -63,10 +63,10 @@
       ],
       "fps": 7,
       "loop": true,
-      "directional": false,
+      "directional": true,
       "canvas_width": 134,
       "canvas_height": 134,
-      "anchor_x": 64,
+      "anchor_x": 69,
       "anchor_y": 134
     },
     "sleep": {
@@ -80,10 +80,10 @@
       ],
       "fps": 3,
       "loop": true,
-      "directional": false,
+      "directional": true,
       "canvas_width": 150,
       "canvas_height": 100,
-      "anchor_x": 78,
+      "anchor_x": 71,
       "anchor_y": 100
     },
     "playful_roll": {
@@ -146,10 +146,10 @@
       ],
       "fps": 7,
       "loop": false,
-      "directional": false,
+      "directional": true,
       "canvas_width": 138,
       "canvas_height": 136,
-      "anchor_x": 60,
+      "anchor_x": 77,
       "anchor_y": 136,
       "cues": {
         "1": [
@@ -168,10 +168,10 @@
       ],
       "fps": 7,
       "loop": true,
-      "directional": false,
+      "directional": true,
       "canvas_width": 136,
       "canvas_height": 134,
-      "anchor_x": 61,
+      "anchor_x": 74,
       "anchor_y": 134
     },
     "react_irritated": {
@@ -185,10 +185,10 @@
       ],
       "fps": 7,
       "loop": true,
-      "directional": false,
+      "directional": true,
       "canvas_width": 144,
       "canvas_height": 128,
-      "anchor_x": 58,
+      "anchor_x": 85,
       "anchor_y": 128
     },
     "dragged": {
@@ -270,10 +270,10 @@
       ],
       "fps": 10,
       "loop": false,
-      "directional": false,
+      "directional": true,
       "canvas_width": 176,
       "canvas_height": 156,
-      "anchor_x": 85,
+      "anchor_x": 90,
       "anchor_y": 156,
       "frame_durations": [
         0.12,
@@ -307,10 +307,10 @@
       ],
       "fps": 10,
       "loop": false,
-      "directional": false,
+      "directional": true,
       "canvas_width": 130,
       "canvas_height": 132,
-      "anchor_x": 55,
+      "anchor_x": 74,
       "anchor_y": 132
     },
     "run": {
@@ -364,10 +364,10 @@
       ],
       "fps": 14,
       "loop": false,
-      "directional": false,
+      "directional": true,
       "canvas_width": 192,
       "canvas_height": 132,
-      "anchor_x": 95,
+      "anchor_x": 96,
       "anchor_y": 132
     },
     "transition_sit_to_roll": {
@@ -381,10 +381,10 @@
       ],
       "fps": 14,
       "loop": false,
-      "directional": false,
+      "directional": true,
       "canvas_width": 170,
       "canvas_height": 144,
-      "anchor_x": 80,
+      "anchor_x": 89,
       "anchor_y": 130
     }
   },

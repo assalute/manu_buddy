@@ -28,6 +28,16 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.0.0" date="2026-12-14">
+      <description>
+        <p>
+          First 1.0 release of Manu Desktop Buddy! Unified all asymmetric animations to a
+          consistent orientation with dynamic left/right mirroring, mirrored anchor alignment
+          for zero-hop transitions, head-aligned sleep particles, and orientation-aware roaming
+          chains across walking, sitting, grooming, stretching, yawning, napping, and playful rolls.
+        </p>
+      </description>
+    </release>
     <release version="0.4.3" date="2026-12-14">
       <description>
         <p>

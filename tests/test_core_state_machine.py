@@ -906,6 +906,58 @@ class TestClickMoodDragSnoozeAndGaming(unittest.TestCase):
         w_day = dict(day_eng._floor_state_weights())
         self.assertGreater(w_calm[PetState.YAWNING], w_day[PetState.YAWNING])
 
+    def test_directional_anchor_x_mirrors_on_left_facing_and_preserves_chain_orientation(self) -> None:
+        from manu_buddy.core.animator import ClipSpec, SpriteManifest, default_manifest
+
+        geom = _make_geometry()
+        base = default_manifest()
+        clips = dict(base.clips)
+        clips["idle_sit"] = ClipSpec(
+            name="idle_sit",
+            frames=base.clips["idle_sit"].frames,
+            fps=5.0,
+            loop=True,
+            directional=True,
+            canvas_width=136,
+            canvas_height=134,
+            anchor_x=59.0,
+            anchor_y=134.0,
+        )
+        manifest = SpriteManifest(
+            version=base.version,
+            base_dir=base.base_dir,
+            base_height_px=base.base_height_px,
+            clips=clips,
+            fallbacks=base.fallbacks,
+        )
+        engine = CoreEngine(geom, manifest=manifest, seed=7)
+        foot_x = engine.foot_x
+
+        engine._facing = Facing.RIGHT
+        f_right = engine.get_render_frame()
+        self.assertAlmostEqual(f_right.x, foot_x - 59.0)
+
+        engine._facing = Facing.LEFT
+        f_left = engine.get_render_frame()
+        # Mirrored anchor_x = 136 - 59 = 77 so body center stays pinned to foot_x
+        self.assertAlmostEqual(f_left.x, foot_x - (136.0 - 59.0))
+
+        # Chaining stationary tricks keeps Manu's LEFT orientation intact
+        for trick in ("groom", "stretch", "yawn", "meow", "playful_roll"):
+            self.assertTrue(engine.do_trick(trick))
+            self.assertEqual(engine.facing, Facing.LEFT)
+
+        # Sleeping ZZZ particles spawn on Manu's head side (left when LEFT, right when RIGHT)
+        self.assertTrue(engine.nap_now())
+        f_sleep_l = engine.tick(0.3)
+        self.assertTrue(f_sleep_l.particles)
+        self.assertLess(f_sleep_l.particles[-1].x, engine.foot_x)
+
+        engine._facing = Facing.RIGHT
+        engine._zzz_timer = 0.0
+        f_sleep_r = engine.tick(0.05)
+        self.assertGreater(f_sleep_r.particles[-1].x, engine.foot_x)
+
 
 if __name__ == "__main__":
     unittest.main()

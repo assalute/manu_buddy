@@ -18,23 +18,23 @@ TOOLS_DIR = REPO_ROOT / "tools"
 
 EXPECTED_CLIPS: dict[str, dict[str, object]] = {
     "walk": {"count": 12, "fps": 12, "loop": True, "directional": True},
-    "idle_sit": {"count": 6, "fps": 5, "loop": True, "directional": False},
-    "groom": {"count": 13, "fps": 7, "loop": True, "directional": False},
-    "sleep": {"count": 6, "fps": 3, "loop": True, "directional": False},
+    "idle_sit": {"count": 6, "fps": 5, "loop": True, "directional": True},
+    "groom": {"count": 13, "fps": 7, "loop": True, "directional": True},
+    "sleep": {"count": 6, "fps": 3, "loop": True, "directional": True},
     "playful_roll": {"count": 15, "fps": 6, "loop": False, "directional": True},
     "jump": {"count": 12, "fps": 14, "loop": False, "directional": True},
-    "meow": {"count": 6, "fps": 7, "loop": False, "directional": False},
-    "react_happy": {"count": 6, "fps": 7, "loop": True, "directional": False},
-    "react_irritated": {"count": 6, "fps": 7, "loop": True, "directional": False},
+    "meow": {"count": 6, "fps": 7, "loop": False, "directional": True},
+    "react_happy": {"count": 6, "fps": 7, "loop": True, "directional": True},
+    "react_irritated": {"count": 6, "fps": 7, "loop": True, "directional": True},
     "dragged": {"count": 12, "fps": 7, "loop": True, "directional": False},
     "fall": {"count": 4, "fps": 10, "loop": True, "directional": True},
     "land": {"count": 8, "fps": 16, "loop": False, "directional": True},
-    "stretch": {"count": 12, "fps": 10, "loop": False, "directional": False},
-    "yawn": {"count": 12, "fps": 10, "loop": False, "directional": False},
+    "stretch": {"count": 12, "fps": 10, "loop": False, "directional": True},
+    "yawn": {"count": 12, "fps": 10, "loop": False, "directional": True},
     "run": {"count": 12, "fps": 18, "loop": True, "directional": True},
     "transition_stand_to_sit": {"count": 6, "fps": 14, "loop": False, "directional": True},
-    "transition_sit_to_sleep": {"count": 6, "fps": 14, "loop": False, "directional": False},
-    "transition_sit_to_roll": {"count": 6, "fps": 14, "loop": False, "directional": False},
+    "transition_sit_to_sleep": {"count": 6, "fps": 14, "loop": False, "directional": True},
+    "transition_sit_to_roll": {"count": 6, "fps": 14, "loop": False, "directional": True},
 }
 
 EXPECTED_FALLBACKS: dict[str, str] = {
