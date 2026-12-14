@@ -142,7 +142,7 @@ def parse_window_payload_with_windows(
         is_minimized=bool(data.get("is_minimized", False)),
         is_normal=bool(data.get("is_normal", False)),
     )
-    if not visible_windows:
+    if not visible_windows and "windows" not in data and not snapshot.is_minimized:
         visible_windows.append(snapshot)
     return snapshot, work_area, tuple(visible_windows)
 

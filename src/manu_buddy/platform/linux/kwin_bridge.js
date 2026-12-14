@@ -104,8 +104,11 @@ function getWorkArea(win) {
 }
 
 function isWindowMaximized(win, workArea) {
-    if (!win || win.fullScreen || win.minimized) {
+    if (!win || win.fullScreen || win.minimized || win.hidden) {
         return false;
+    }
+    if (win.maximizeMode !== undefined && Number(win.maximizeMode) === 3) {
+        return true;
     }
     if (!workArea || !win.frameGeometry) {
         return false;
@@ -133,17 +136,17 @@ function isOnCurrentDesktop(win) {
     return true;
 }
 
-function collectVisibleWindows(workArea) {
-    var result = [];
+function collectVisibleWindows(workArea, activeWin, promoteActive) {
+    var entries = [];
     try {
         var stack = workspace.stackingOrder;
         if (!stack || !stack.length) {
-            return result;
+            return [];
         }
         // stackingOrder is bottom-to-top; iterate in reverse for front-to-back Z-order
-        for (var i = stack.length - 1; i >= 0 && result.length < 64; i--) {
+        for (var i = stack.length - 1; i >= 0 && entries.length < 64; i--) {
             var w = stack[i];
-            if (!w || w.deleted || w.minimized || w.specialWindow) {
+            if (!w || w.deleted || w.minimized || w.hidden || w.specialWindow) {
                 continue;
             }
             if (!w.normalWindow && !w.fullScreen) {
@@ -157,7 +160,8 @@ function collectVisibleWindows(workArea) {
             }
             // Exclude Notification/Popup/OSD/Overlay layers (>= 5), EXCEPT fullscreen windows
             // (KWin 6 places active fullscreen windows on ActiveLayer = 6).
-            if (w.layer !== undefined && Number(w.layer) >= 5 && !w.fullScreen) {
+            var layer = w.layer !== undefined ? Number(w.layer) : 2;
+            if (layer >= 5 && !w.fullScreen) {
                 continue;
             }
             if (!isOnCurrentDesktop(w)) {
@@ -169,27 +173,61 @@ function collectVisibleWindows(workArea) {
             }
             var wa = getWorkArea(w) || workArea;
             var idVal = w.internalId !== undefined ? String(w.internalId) : String(w.windowId || "");
-            result.push({
-                window_id: idVal,
-                app_class: resolveAppClass(w),
-                pid: Number(w.pid) || 0,
-                x: Number(g.x) || 0,
-                y: Number(g.y) || 0,
-                width: Number(g.width) || 0,
-                height: Number(g.height) || 0,
-                is_fullscreen: Boolean(w.fullScreen),
-                is_maximized: isWindowMaximized(w, wa),
-                is_minimized: false,
-                is_normal: true
+            entries.push({
+                layer: layer,
+                data: {
+                    window_id: idVal,
+                    app_class: resolveAppClass(w),
+                    pid: Number(w.pid) || 0,
+                    x: Number(g.x) || 0,
+                    y: Number(g.y) || 0,
+                    width: Number(g.width) || 0,
+                    height: Number(g.height) || 0,
+                    is_fullscreen: Boolean(w.fullScreen),
+                    is_maximized: isWindowMaximized(w, wa),
+                    is_minimized: false,
+                    is_normal: true
+                }
             });
+        }
+        // In KWin 6, windowActivated often fires before stackingOrder is updated.
+        // Promote the newly activated window ahead of same/lower-layer windows immediately
+        // (preserving higher-layer keepAbove windows) until stackingOrderChanged confirms.
+        if (promoteActive && activeWin && !activeWin.deleted && !activeWin.minimized && !activeWin.hidden) {
+            var activeId = activeWin.internalId !== undefined ? String(activeWin.internalId) : String(activeWin.windowId || "");
+            var activeIdx = -1;
+            for (var j = 0; j < entries.length; j++) {
+                if (entries[j].data.window_id === activeId) {
+                    activeIdx = j;
+                    break;
+                }
+            }
+            if (activeIdx > 0) {
+                var activeEntry = entries[activeIdx];
+                var insertAt = activeIdx;
+                for (var k = 0; k < activeIdx; k++) {
+                    if (entries[k].layer <= activeEntry.layer) {
+                        insertAt = k;
+                        break;
+                    }
+                }
+                if (insertAt < activeIdx) {
+                    entries.splice(activeIdx, 1);
+                    entries.splice(insertAt, 0, activeEntry);
+                }
+            }
         }
     } catch (e) {
         // Never abort emission on transient KWin stackingOrder changes
     }
+    var result = [];
+    for (var m = 0; m < entries.length; m++) {
+        result.push(entries[m].data);
+    }
     return result;
 }
 
-function emitWindowState(win, forceImmediate) {
+function emitWindowState(win, forceImmediate, promoteActive) {
     try {
         var now = Date.now();
         if (!forceImmediate && (now - lastGeometryEmitMs) < GEOMETRY_THROTTLE_MS) {
@@ -197,7 +235,7 @@ function emitWindowState(win, forceImmediate) {
         }
 
         var workArea = getWorkArea(win);
-        var visibleWindows = collectVisibleWindows(workArea);
+        var visibleWindows = collectVisibleWindows(workArea, win, Boolean(promoteActive));
         var payload;
         if (!win) {
             payload = {
@@ -220,7 +258,7 @@ function emitWindowState(win, forceImmediate) {
                 height: Number(g.height) || 0,
                 is_fullscreen: Boolean(win.fullScreen),
                 is_maximized: isWindowMaximized(win, workArea),
-                is_minimized: Boolean(win.minimized),
+                is_minimized: Boolean(win.minimized || win.hidden),
                 is_normal: Boolean(win.normalWindow),
                 work_area: workArea,
                 windows: visibleWindows
@@ -276,6 +314,70 @@ function onWindowClosed() {
     emitWindowState(workspace.activeWindow || null, true);
 }
 
+function onWindowStateChangedImmediate() {
+    emitWindowState(workspace.activeWindow || trackedWindow || null, true, false);
+}
+
+var watchedWindows = [];
+
+function watchWindow(win) {
+    if (!win || win.deleted || win.specialWindow) {
+        return;
+    }
+    if (watchedWindows.indexOf(win) !== -1) {
+        return;
+    }
+    watchedWindows.push(win);
+    try {
+        if (win.stackingOrderChanged) {
+            win.stackingOrderChanged.connect(onWindowStateChangedImmediate);
+        }
+        if (win.minimizedChanged) {
+            win.minimizedChanged.connect(onWindowStateChangedImmediate);
+        }
+        if (win.hiddenChanged) {
+            win.hiddenChanged.connect(onWindowStateChangedImmediate);
+        }
+        if (win.hiddenByShowDesktopChanged) {
+            win.hiddenByShowDesktopChanged.connect(onWindowStateChangedImmediate);
+        }
+        if (win.desktopsChanged) {
+            win.desktopsChanged.connect(onWindowStateChangedImmediate);
+        }
+    } catch (e) {
+        // Ignore connection failures for special/transient surfaces
+    }
+}
+
+function unwatchWindow(win) {
+    if (!win) {
+        return;
+    }
+    var idx = watchedWindows.indexOf(win);
+    if (idx !== -1) {
+        watchedWindows.splice(idx, 1);
+    }
+    try {
+        if (win.stackingOrderChanged) {
+            win.stackingOrderChanged.disconnect(onWindowStateChangedImmediate);
+        }
+        if (win.minimizedChanged) {
+            win.minimizedChanged.disconnect(onWindowStateChangedImmediate);
+        }
+        if (win.hiddenChanged) {
+            win.hiddenChanged.disconnect(onWindowStateChangedImmediate);
+        }
+        if (win.hiddenByShowDesktopChanged) {
+            win.hiddenByShowDesktopChanged.disconnect(onWindowStateChangedImmediate);
+        }
+        if (win.desktopsChanged) {
+            win.desktopsChanged.disconnect(onWindowStateChangedImmediate);
+        }
+    } catch (e) {
+        // Window object may already be destroyed
+    }
+}
+
 function unbindWindow() {
     if (!trackedWindow) {
         return;
@@ -293,6 +395,15 @@ function unbindWindow() {
         if (trackedWindow.minimizedChanged) {
             trackedWindow.minimizedChanged.disconnect(onMinimizedChanged);
         }
+        if (trackedWindow.maximizedChanged) {
+            trackedWindow.maximizedChanged.disconnect(onWindowStateChangedImmediate);
+        }
+        if (trackedWindow.tileChanged) {
+            trackedWindow.tileChanged.disconnect(onWindowStateChangedImmediate);
+        }
+        if (trackedWindow.quickTileModeChanged) {
+            trackedWindow.quickTileModeChanged.disconnect(onWindowStateChangedImmediate);
+        }
         if (trackedWindow.closed) {
             trackedWindow.closed.disconnect(onWindowClosed);
         }
@@ -302,9 +413,12 @@ function unbindWindow() {
     trackedWindow = null;
 }
 
-function bindWindow(win) {
+function bindWindow(win, promoteActive) {
+    if (win) {
+        watchWindow(win);
+    }
     if (win === trackedWindow) {
-        emitWindowState(trackedWindow, true);
+        emitWindowState(trackedWindow, true, Boolean(promoteActive));
         return;
     }
     unbindWindow();
@@ -323,6 +437,15 @@ function bindWindow(win) {
             if (trackedWindow.minimizedChanged) {
                 trackedWindow.minimizedChanged.connect(onMinimizedChanged);
             }
+            if (trackedWindow.maximizedChanged) {
+                trackedWindow.maximizedChanged.connect(onWindowStateChangedImmediate);
+            }
+            if (trackedWindow.tileChanged) {
+                trackedWindow.tileChanged.connect(onWindowStateChangedImmediate);
+            }
+            if (trackedWindow.quickTileModeChanged) {
+                trackedWindow.quickTileModeChanged.connect(onWindowStateChangedImmediate);
+            }
             if (trackedWindow.closed) {
                 trackedWindow.closed.connect(onWindowClosed);
             }
@@ -330,37 +453,50 @@ function bindWindow(win) {
             // Ignore connection failures for special/transient surfaces
         }
     }
-    emitWindowState(trackedWindow, true);
+    emitWindowState(trackedWindow, true, Boolean(promoteActive));
+}
+
+if (workspace.windowList) {
+    try {
+        var existing = workspace.windowList();
+        for (var i = 0; i < existing.length; i++) {
+            watchWindow(existing[i]);
+        }
+    } catch (e) {
+        // Ignore transient startup list errors
+    }
 }
 
 workspace.windowActivated.connect(function (win) {
-    bindWindow(win);
+    bindWindow(win, true);
 });
 
 if (workspace.screensChanged) {
     workspace.screensChanged.connect(function () {
-        emitWindowState(trackedWindow, true);
+        emitWindowState(trackedWindow, true, false);
     });
 }
 if (workspace.windowAdded) {
-    workspace.windowAdded.connect(function () {
-        emitWindowState(trackedWindow, true);
+    workspace.windowAdded.connect(function (win) {
+        watchWindow(win);
+        emitWindowState(trackedWindow, true, false);
     });
 }
 if (workspace.windowRemoved) {
-    workspace.windowRemoved.connect(function () {
-        emitWindowState(trackedWindow, true);
+    workspace.windowRemoved.connect(function (win) {
+        unwatchWindow(win);
+        emitWindowState(workspace.activeWindow || trackedWindow || null, true, false);
     });
 }
 if (workspace.stackingOrderChanged) {
     workspace.stackingOrderChanged.connect(function () {
-        emitWindowState(trackedWindow, true);
+        emitWindowState(trackedWindow, true, false);
     });
 }
 if (workspace.currentDesktopChanged) {
     workspace.currentDesktopChanged.connect(function () {
-        emitWindowState(trackedWindow, true);
+        emitWindowState(trackedWindow, true, false);
     });
 }
 
-bindWindow(workspace.activeWindow || null);
+bindWindow(workspace.activeWindow || null, false);

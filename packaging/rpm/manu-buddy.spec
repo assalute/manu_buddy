@@ -2,7 +2,7 @@
 %global py_name manu_buddy
 
 Name:           %{pkg_name}
-Version:        %{?pkg_version}%{!?pkg_version:1.0.0}
+Version:        %{?pkg_version}%{!?pkg_version:1.0.1}
 Release:        1%{?dist}
 Summary:        Lightweight living desktop pet featuring Manu the cat
 
@@ -83,6 +83,9 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import manu_buddy.core.
 %{_datadir}/icons/hicolor/*/apps/manu-buddy.png
 
 %changelog
+* Mon Dec 14 2026 assalute <assalute@users.noreply.github.com> - 1.0.1-1
+- Fix KWin 6 Z-order occlusion behind maximized/stretched windows (per-window stackingOrderChanged, maximizedChanged/tileChanged, immediate activation promotion) and eliminate ghost perches on Minimize All / KDE Peek at Desktop (win.hidden / hiddenByShowDesktopChanged)
+
 * Mon Dec 14 2026 assalute <assalute@users.noreply.github.com> - 1.0.0-1
 - Release v1.0.0: Full orientation-aware mirroring across all asymmetric clips (unified right-facing base orientation, mirrored anchor_x with zero horizontal hop, head-aligned ZZZ particles, and orientation-preserving walk chaining)
 

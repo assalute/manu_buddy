@@ -439,6 +439,183 @@ console.log(JSON.stringify(last.windows.map(w => w.window_id)));
         ids = json.loads(proc.stdout.strip())
         self.assertEqual(ids, ["fs-ghostty", "front", "back"])
 
+    def test_kwin_bridge_tracks_per_window_stacking_hidden_show_desktop_and_maximize(self) -> None:
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node runtime unavailable")
+
+        js_path = Path(__file__).resolve().parents[1] / "src/manu_buddy/platform/linux/kwin_bridge.js"
+        harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+
+const calls = [];
+function makeSignal() {
+    const fns = [];
+    return {
+        connect(fn) { fns.push(fn); },
+        disconnect(fn) { const i = fns.indexOf(fn); if (i >= 0) fns.splice(i, 1); },
+        emit(...args) { fns.slice().forEach(fn => fn(...args)); }
+    };
+}
+function makeWin(opts) {
+    return Object.assign({
+        internalId: "w",
+        caption: "Win",
+        resourceClass: "app",
+        resourceName: "app",
+        desktopFileName: "",
+        pid: 100,
+        frameGeometry: { x: 200, y: 142, width: 1200, height: 800 },
+        fullScreen: false,
+        minimized: false,
+        hidden: false,
+        maximizeMode: 0,
+        normalWindow: true,
+        specialWindow: false,
+        skipTaskbar: false,
+        layer: 2,
+        opacity: 1,
+        onAllDesktops: true,
+        frameGeometryChanged: makeSignal(),
+        interactiveMoveResizeFinished: makeSignal(),
+        fullScreenChanged: makeSignal(),
+        minimizedChanged: makeSignal(),
+        maximizedChanged: makeSignal(),
+        tileChanged: makeSignal(),
+        quickTileModeChanged: makeSignal(),
+        stackingOrderChanged: makeSignal(),
+        hiddenChanged: makeSignal(),
+        hiddenByShowDesktopChanged: makeSignal(),
+        desktopsChanged: makeSignal(),
+        closed: makeSignal()
+    }, opts);
+}
+
+const firefox = makeWin({
+    internalId: "firefox",
+    resourceClass: "org.mozilla.firefox",
+    frameGeometry: { x: 50, y: 0, width: 2510, height: 1440 },
+    maximizeMode: 3
+});
+const ghostty = makeWin({
+    internalId: "ghostty",
+    resourceClass: "com.mitchellh.ghostty",
+    frameGeometry: { x: 249, y: 142, width: 1986, height: 1027 }
+});
+const keepAbove = makeWin({
+    internalId: "pip",
+    resourceClass: "pip-window",
+    layer: 3,
+    frameGeometry: { x: 1800, y: 800, width: 400, height: 240 }
+});
+
+const workspace = {
+    activeWindow: ghostty,
+    activeScreen: 0,
+    currentDesktop: 1,
+    stackingOrder: [firefox, ghostty, keepAbove],
+    windowList() { return [firefox, ghostty, keepAbove]; },
+    windowActivated: makeSignal(),
+    windowAdded: makeSignal(),
+    windowRemoved: makeSignal(),
+    screensChanged: makeSignal(),
+    clientArea() { return { x: 50, y: 0, width: 2510, height: 1440 }; }
+};
+
+const sandbox = {
+    Date, Math, Number, String, Boolean, JSON,
+    KWin: { MaximizeArea: 0 },
+    workspace,
+    callDBus(_b, _p, _i, _m, payload) { calls.push(JSON.parse(payload)); }
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), sandbox);
+
+// 1. Activate Firefox BEFORE KWin updates stackingOrder: Firefox must be promoted ahead of
+// same-layer ghostty immediately while preserving layer-3 keepAbove on top.
+workspace.activeWindow = firefox;
+workspace.windowActivated.emit(firefox);
+const afterActivate = calls[calls.length - 1].windows.map(w => w.window_id);
+
+// 2. KWin raises Firefox via per-window stackingOrderChanged (no workspace.stackingOrderChanged)
+workspace.stackingOrder = [ghostty, firefox];
+firefox.stackingOrderChanged.emit();
+const afterStack = calls[calls.length - 1].windows.map(w => w.window_id);
+
+// 3. KDE Peek at Desktop sets hidden=true and emits hiddenByShowDesktopChanged -> zero windows!
+firefox.hidden = true;
+ghostty.hidden = true;
+firefox.hiddenByShowDesktopChanged.emit();
+const afterShowDesktop = calls[calls.length - 1];
+
+console.log(JSON.stringify({
+    afterActivate,
+    afterStack,
+    showDesktopWindows: afterShowDesktop.windows.length,
+    showDesktopMinimized: afterShowDesktop.is_minimized
+}));
+"""
+        proc = subprocess.run(
+            [node, "-e", harness, str(js_path)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        res = json.loads(proc.stdout.strip())
+        self.assertEqual(res["afterActivate"], ["pip", "firefox", "ghostty"])
+        self.assertEqual(res["afterStack"], ["firefox", "ghostty"])
+        self.assertEqual(res["showDesktopWindows"], 0)
+        self.assertTrue(res["showDesktopMinimized"])
+
+    def test_minimized_or_hidden_all_windows_clears_perch_with_no_ghost_window(self) -> None:
+        geom = ScreenGeometry(
+            screen=Rect(0.0, 0.0, 2560.0, 1440.0),
+            work_area=Rect(50.0, 0.0, 2510.0, 1440.0),
+        )
+        engine = CoreEngine(geometry=geom, seed=11)
+        ghostty = _win("ghostty", 249.0, 220.0, 1986.0, 1027.0)
+        engine.update_window(ghostty, visible_windows=(ghostty,))
+
+        # Perch Manu on ghostty
+        engine.on_drag_start(600.0, 40.0)
+        engine.on_drag_end(600.0, 40.0, 0.0, 0.0)
+        for _ in range(120):
+            engine.tick(1 / 60)
+            if engine.state == PetState.PERCHED_IDLE:
+                break
+        self.assertEqual(engine.perched_window_id, "ghostty")
+
+        # Maximize Firefox in front of ghostty -> Manu immediately falls off occluded ghostty
+        firefox = _win("firefox", 50.0, 0.0, 2510.0, 1440.0, is_maximized=True)
+        engine.update_window(firefox, visible_windows=(firefox, ghostty))
+        self.assertEqual(engine.state, PetState.FALLING)
+        self.assertFalse(engine._can_perch_on_any_window())
+
+        # Explicit empty windows payload with hidden/minimized active window never resurrects a ghost window
+        payload = json.dumps(
+            {
+                "has_window": True,
+                "window_id": "ghostty",
+                "title": "Ghostty",
+                "app_class": "com.mitchellh.ghostty",
+                "pid": 100,
+                "x": 249,
+                "y": 142,
+                "width": 1986,
+                "height": 1027,
+                "is_fullscreen": False,
+                "is_maximized": False,
+                "is_minimized": True,
+                "is_normal": True,
+                "work_area": {"x": 50, "y": 0, "width": 2510, "height": 1440},
+                "windows": [],
+            }
+        )
+        snap, wa, visible = parse_window_payload_with_windows(payload)
+        self.assertEqual(visible, ())
+        engine.update_window(snap, wa, visible_windows=visible)
+        self.assertFalse(engine._can_perch_on_any_window())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,7 @@
 
 **A lightweight, living pixel-art desktop pet featuring Manu — for Linux Wayland (KDE Plasma 6 / KWin) and Windows 11.**
 
-[![Version](https://img.shields.io/badge/release-v1.0.0-blue?style=flat-square)](https://github.com/assalute/manu_buddy/releases)
+[![Version](https://img.shields.io/badge/release-v1.0.1-blue?style=flat-square)](https://github.com/assalute/manu_buddy/releases)
 [![Linux Wayland](https://img.shields.io/badge/Linux-KDE%20Plasma%206%20Wayland-1D99F3?style=flat-square&logo=kde&logoColor=white)](#fedora-linux-kde-plasma-6-wayland)
 [![Windows 11](https://img.shields.io/badge/Windows-11%20Portable-0078D6?style=flat-square&logo=windows11&logoColor=white)](#windows-11-portable-zip)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
@@ -42,7 +42,7 @@
 
 Zero Python install required — just unzip and run:
 
-1. Download [**dist/manu-buddy-1.0.0-win64-portable.zip**](dist/manu-buddy-1.0.0-win64-portable.zip) (click **Raw** / **Download raw file**).
+1. Download [**dist/manu-buddy-1.0.1-win64-portable.zip**](dist/manu-buddy-1.0.1-win64-portable.zip) (click **Raw** / **Download raw file**).
 2. Extract the `manu-buddy` folder anywhere and double-click **`manu-buddy.exe`**.
 3. *(Optional)* Run `manu-buddy.exe --install-autostart` to launch on Windows login, or place a portable config next to the executable with `manu-buddy.exe --init-config --config config.toml`.
 

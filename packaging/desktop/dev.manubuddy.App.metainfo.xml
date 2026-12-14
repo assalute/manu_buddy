@@ -28,6 +28,15 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.0.1" date="2026-12-14">
+      <description>
+        <p>
+          Fixed KWin 6 window Z-order tracking so maximized or stretched windows reliably
+          occlude windows behind them, and fixed ghost perches when minimizing all windows
+          or using KDE Peek at Desktop.
+        </p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-14">
       <description>
         <p>

@@ -614,10 +614,19 @@ class CoreEngine:
 
         if visible_windows is not None:
             new_windows = list(visible_windows)
-            if window is not None and all(w.window_id != window.window_id for w in new_windows):
+            if (
+                window is not None
+                and not window.is_minimized
+                and (window.is_normal or window.is_fullscreen)
+                and all(w.window_id != window.window_id for w in new_windows)
+            ):
                 new_windows.insert(0, window)
             self._visible_windows = tuple(new_windows)
-        elif window is not None:
+        elif (
+            window is not None
+            and not window.is_minimized
+            and (window.is_normal or window.is_fullscreen)
+        ):
             self._visible_windows = (window,)
         else:
             self._visible_windows = ()
