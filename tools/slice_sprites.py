@@ -59,10 +59,20 @@ FALLBACKS: dict[str, str] = {
 
 ValignMode = Literal["bottom", "sheet_baseline", "torso_bottom", "top_scruff", "center"]
 HalignMode = Literal["centroid", "head_centroid"]
-ScaleMode = Literal["base", "match_idle_height", "match_walk_height", "match_walk_width", "dragged"]
+ScaleMode = Literal[
+    "base",
+    "match_idle_height",
+    "match_walk_height",
+    "match_first_walk_height",
+    "match_walk_width",
+    "dragged",
+]
 
-# Walk sprite height relative to idle_sit height (standing cat is ~80% of sitting height)
+# Standing-cat height ratios relative to idle_sit (128px):
+# - Tail-down standing poses (e.g. playful_roll Frame 1): ~80% of sitting height (~102px)
+# - Raised-tail gallop (run): ~90% of sitting height (~115px) so head & body match walk/jump/land
 WALK_HEIGHT_TO_IDLE_RATIO = 0.80
+RUN_HEIGHT_TO_IDLE_RATIO = 0.90
 
 
 @dataclass(frozen=True)
@@ -116,7 +126,7 @@ CLIP_SPECS: tuple[ClipSpec, ...] = (
         False,
         True,
         (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 2, 1, 0),
-        "base",
+        "match_first_walk_height",
         "torso_bottom",
         "centroid",
     ),
@@ -483,7 +493,10 @@ def compose_clip_frames(
         if canvas_height % 2:
             canvas_height += 1
             torso_line_y += 1
-        anchor_y = canvas_height
+        # Anchor on the first frame's standing paw/bottom edge so standing start/end frames sit
+        # flush on the floor/window baseline while curled tail tips overhang cleanly below.
+        first_bottom = round(torso_line_y + (scaled_items[0][0].height - scaled_items[0][2]))
+        anchor_y = min(canvas_height, first_bottom)
         for _, _, ty, _ in scaled_items:
             placements_y.append(round(torso_line_y - ty))
 
@@ -733,7 +746,9 @@ def run_pipeline(
             scale = base_scale * (idle_median_h / clip_median_h)
         elif spec.scale_mode == "match_walk_height":
             clip_median_h = float(statistics.median(fr.src_h for fr in selected))
-            scale = base_scale * ((idle_median_h * WALK_HEIGHT_TO_IDLE_RATIO) / clip_median_h)
+            scale = base_scale * ((idle_median_h * RUN_HEIGHT_TO_IDLE_RATIO) / clip_median_h)
+        elif spec.scale_mode == "match_first_walk_height":
+            scale = base_scale * ((idle_median_h * WALK_HEIGHT_TO_IDLE_RATIO) / float(selected[0].src_h))
         elif spec.scale_mode == "match_walk_width":
             clip_median_w = float(statistics.median(fr.src_w for fr in selected))
             scale = walk_target_w / clip_median_w

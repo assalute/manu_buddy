@@ -180,7 +180,9 @@ def default_manifest() -> SpriteManifest:
         "idle_sit": _make_default_clip("idle_sit", 6, 5.0, True, False, 140, 128),
         "groom": _make_default_clip("groom", 13, 7.0, True, False, 140, 128),
         "sleep": _make_default_clip("sleep", 6, 3.0, True, False, 160, 128),
-        "playful_roll": _make_default_clip("playful_roll", 15, 6.0, False, True, 172, 100),
+        "playful_roll": _make_default_clip(
+            "playful_roll", 15, 6.0, False, True, 196, 112, anchor_x=101.0, anchor_y=104.0
+        ),
         "jump": _make_default_clip("jump", 6, 10.0, False, True, 160, 128),
         "meow": _make_default_clip("meow", 6, 7.0, False, False, 140, 128, cues=((1, ("meow",)),)),
         "stretch": _make_default_clip(
@@ -198,7 +200,7 @@ def default_manifest() -> SpriteManifest:
             ),
         ),
         "yawn": _make_default_clip("yawn", 12, 10.0, False, False, 140, 128),
-        "run": _make_default_clip("run", 12, 18.0, True, True, 168, 108),
+        "run": _make_default_clip("run", 12, 18.0, True, True, 172, 126, anchor_x=91.0, anchor_y=126.0),
         "react_happy": _make_default_clip("react_happy", 6, 7.0, True, False, 140, 128),
         "react_irritated": _make_default_clip("react_irritated", 6, 7.0, True, False, 140, 128),
         "dragged": _make_default_clip(

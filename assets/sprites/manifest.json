@@ -107,10 +107,10 @@
       "fps": 6,
       "loop": false,
       "directional": true,
-      "canvas_width": 172,
-      "canvas_height": 100,
-      "anchor_x": 89,
-      "anchor_y": 100
+      "canvas_width": 196,
+      "canvas_height": 112,
+      "anchor_x": 101,
+      "anchor_y": 104
     },
     "jump": {
       "frames": [
@@ -331,10 +331,10 @@
       "fps": 18,
       "loop": true,
       "directional": true,
-      "canvas_width": 154,
-      "canvas_height": 112,
-      "anchor_x": 82,
-      "anchor_y": 112
+      "canvas_width": 172,
+      "canvas_height": 126,
+      "anchor_x": 91,
+      "anchor_y": 126
     },
     "transition_stand_to_sit": {
       "frames": [
@@ -385,7 +385,7 @@
       "canvas_width": 170,
       "canvas_height": 144,
       "anchor_x": 80,
-      "anchor_y": 144
+      "anchor_y": 130
     }
   },
   "fallbacks": {

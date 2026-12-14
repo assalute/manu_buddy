@@ -28,6 +28,15 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="0.4.3" date="2026-12-14">
+      <description>
+        <p>
+          Normalized playful_roll standing scale and paw-baseline anchor alignment, and matched
+          the running gallop scale to walk/jump/land so Manu never shrinks or floats across
+          animation transitions.
+        </p>
+      </description>
+    </release>
     <release version="0.4.2" date="2026-12-14">
       <description>
         <p>

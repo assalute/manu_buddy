@@ -2,7 +2,7 @@
 %global py_name manu_buddy
 
 Name:           %{pkg_name}
-Version:        %{?pkg_version}%{!?pkg_version:0.4.2}
+Version:        %{?pkg_version}%{!?pkg_version:0.4.3}
 Release:        1%{?dist}
 Summary:        Lightweight living desktop pet featuring Manu the cat
 
@@ -83,6 +83,9 @@ PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import manu_buddy.core.
 %{_datadir}/icons/hicolor/*/apps/manu-buddy.png
 
 %changelog
+* Mon Dec 14 2026 assalute <assalute@users.noreply.github.com> - 0.4.3-1
+- Fix playful_roll scale & paw-baseline anchor alignment (match_first_walk_height, flush floor anchor) and align run gallop scale (0.90 ratio) so all 18 clips keep consistent head/body proportions
+
 * Mon Dec 14 2026 assalute <assalute@users.noreply.github.com> - 0.4.2-1
 - Upgrade playful_roll to a 15-frame directional roll-onto-back and reversed roll-back-onto-feet animation (stand pose family, exact clip duration), and include the 13-frame behind-the-ear grooming extension
 
